@@ -61,80 +61,80 @@
 ## 开发待办事项
 
 ### 阶段一：项目初始化
-- [ ] 创建项目目录结构
+- [x] 创建项目目录结构
 - [ ] 配置 Python 项目 (pyproject.toml)
-- [ ] 安装核心依赖 (langgraph, langchain, pydantic, jinja2)
+- [x] 安装核心依赖 (langgraph, langchain, pydantic, jinja2)
 - [ ] 配置开发环境
 
 ### 阶段二：核心状态和配置
-- [ ] 实现数据模型 (`src/agents/copyright/state.py`)
-  - [ ] SoftwareBasicInfo
-  - [ ] PRD
-  - [ ] Task
-  - [ ] CopyrightState
-  - [ ] UserFeedback
-- [ ] 实现配置类 (`src/core/config/copyright_config.py`)
-  - [ ] CopyrightConfiguration
-  - [ ] 模型配置映射
-  - [ ] from_runnable_config 方法
+- [x] 实现数据模型 (`src/agents/copyright/state.py`)
+  - [x] SoftwareBasicInfo
+  - [x] PRD
+  - [x] Task
+  - [x] CopyrightState
+  - [x] UserFeedback
+- [x] 实现配置类 (`src/core/config/copyright_config.py`)
+  - [x] CopyrightConfiguration
+  - [x] 模型配置映射
+  - [x] from_runnable_config 方法
 
 ### 阶段三：提示词模板
-- [ ] 创建提示词目录结构
-- [ ] 编写 Coordinator 提示词
-- [ ] 编写 Planner 提示词 (generate_prd, create_tasks)
-- [ ] 编写 Agent 提示词 (user_manual, code_doc, tech_spec)
-- [ ] 实现模板加载函数 (`apply_prompt_template`)
+- [x] 创建提示词目录结构
+- [x] 编写 Coordinator 提示词
+- [x] 编写 Planner 提示词 (generate_prd, create_tasks)
+- [x] 编写 Agent 提示词 (user_manual, code_doc, tech_spec)
+- [x] 实现模板加载函数 (`apply_prompt_template`)
 
 ### 阶段四：核心节点实现
-- [ ] 实现 Coordinator 节点
-  - [ ] 信息收集逻辑
-  - [ ] 完整性检查
-  - [ ] 表单事件输出
-- [ ] 实现 Human Feedback 节点
-  - [ ] 用户输入拦截
-  - [ ] 反馈处理逻辑
-- [ ] 实现 Planner 节点
-  - [ ] PRD 生成
-  - [ ] 任务创建
-  - [ ] Send API 并行分发
+- [x] 实现 Coordinator 节点
+  - [x] 信息收集逻辑
+  - [x] 完整性检查
+  - [x] 表单事件输出
+- [x] 实现 Human Feedback 节点
+  - [x] 用户输入拦截
+  - [x] 反馈处理逻辑
+- [x] 实现 Planner 节点
+  - [x] PRD 生成
+  - [x] 任务创建
+  - [x] Send API 并行分发
 
 ### 阶段五：智能体节点
-- [ ] 实现 User Manual Agent
-- [ ] 实现 Code Doc Agent
-- [ ] 实现 Tech Spec Agent
-- [ ] 确保各智能体正确使用 PRD 作为输入
+- [x] 实现 User Manual Agent
+- [x] 实现 Code Doc Agent
+- [x] 实现 Tech Spec Agent
+- [x] 确保各智能体正确使用 PRD 作为输入
 
 ### 阶段六：合并和格式化
-- [ ] 实现 Merge Results 节点
-  - [ ] 按规范组织文档结构
-  - [ ] 合并各智能体输出
-- [ ] 实现 Formatter 节点
-  - [ ] Jinja2 模板渲染
-  - [ ] 最终文档格式化
+- [x] 实现 Merge Results 节点
+  - [x] 按规范组织文档结构
+  - [x] 合并各智能体输出
+- [x] 实现 Formatter 节点
+  - [x] Jinja2 模板渲染
+  - [x] 最终文档格式化
 
 ### 阶段七：图构建
-- [ ] 实现 Graph 创建函数 (`create_copyright_graph`)
-  - [ ] 添加所有节点
-  - [ ] 配置条件边
-  - [ ] 设置入口点
-- [ ] 测试图编译
-- [ ] 实现流式事件处理
+- [x] 实现 Graph 创建函数 (`create_copyright_graph`)
+  - [x] 添加所有节点
+  - [x] 配置条件边
+  - [x] 设置入口点
+- [x] 测试图编译
+- [x] 实现流式事件处理
 
 ### 阶段八：LLM 集成
-- [ ] 实现 LLM 工厂函数 (`get_retryable_llm`)
-- [ ] 实现带解析器的 LLM (`get_retryable_llm_with_parser`)
-- [ ] 实现验证和重试逻辑 (`validate_and_retry_llm_output`)
-- [ ] 实现验证器工厂 (`create_pydantic_validator`)
+- [x] 实现 LLM 工厂函数 (`get_llm`, YAML 配置支持)
+- [x] 实现带解析器的 LLM (`get_retryable_llm_with_parser`)
+- [x] 实现验证和重试逻辑 (`validate_and_retry_llm_output`)
+- [x] 实现验证器工厂 (`create_pydantic_validator`)
 
 ### 阶段九：辅助工具
-- [ ] 实现工具函数 (`src/agents/copyright/utils.py`)
-  - [ ] `generate_id()` - 生成唯一 ID
-  - [ ] `check_completeness()` - 检查信息完整性
-  - [ ] `load_template_file()` - 加载模板文件
+- [x] 实现工具函数 (`src/agents/copyright/utils.py`)
+  - [x] `generate_id()` - 生成唯一 ID
+  - [x] `check_completeness()` - 检查信息完整性
+  - [x] `load_template_file()` - 加载模板文件
 
 ### 阶段十：文档模板
-- [ ] 创建标准软著文档模板
-- [ ] 实现自定义模板目录支持
+- [x] 创建标准软著文档模板
+- [x] 实现自定义模板目录支持
 - [ ] 编写模板变量文档
 
 ### 阶段十一：测试
@@ -145,7 +145,7 @@
 
 ### 阶段十二：文档和示例
 - [ ] API 文档
-- [ ] 使用示例
+- [x] 使用示例
 - [ ] 部署指南
 - [ ] 贡献指南
 
