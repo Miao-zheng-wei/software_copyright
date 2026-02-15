@@ -7,29 +7,16 @@ aliases:
   # 轻量快速模型，适合对 latency/成本 敏感的场景
   fast: glm-4.5-air
 
-  # 工具调用 结构化输出 model
-  medium: deepseek-v3.1
+  medium: deepseek-chat
 
-  # 深度思考模型，适合需要推理和长上下文的场景
-  reasoning: gpt-5.1
-
-  # 擅长总结和输出
-  max: gpt-5.2
-
-  DeepSeek-V3.2: deepseek-v3.2
-  GPT-5.1: gpt-5.1
-  GPT-5.2: gpt-5.2
-  Gemini-3: gemini-3-pro
   GLM: glm-4.6
-  MiniMax: MiniMax-M2
-
 
 # Provider configurations for langchain-dev-utils registration
 providers:
   openai:
     provider_name: openai
     base_url: https://www.dmxapi.cn/v1
-    api_key: your-api-key
+    api_key: sk-Heuh6YVeOYJymE0Lua5BRY9FTXaGooTPvBmaoyfissFoeBLu
     compatibility_options:
       supported_tool_choice: ["auto", "none", "required", "specific"]
       supported_response_format: ["json_schema", "json_mode"]
@@ -39,7 +26,7 @@ providers:
   zhipu:
     provider_name: zhipu
     base_url: https://open.bigmodel.cn/api/paas/v4/
-    api_key: your-api-key
+    api_key: 416ffb923a32939ea8ef6f0e7379ccb1.YIwH0dqoNaZ65OGn
     compatibility_options:
       supported_tool_choice: ["auto", "none", "required", "specific"]
       supported_response_format: ["json_mode"]
@@ -57,66 +44,7 @@ models:
     provider_name: zhipu
     model: glm-4.5-air
 
-  gemini-2.5-flash:
-    provider_name: openai
-    model: gemini-2.5-flash
-
-  gemini-2.5-pro:
-    provider_name: openai
-    model: gemini-2.5-pro
-    max_tokens: 32000
-
-  gemini-3-pro:
-    provider_name: openai
-    model: gemini-3-pro-preview
-
   deepseek-chat:
     provider_name: openai
     model: deepseek-chat
-    max_tokens: 32000
-
-  kimi-k2:
-    provider_name: openai
-    model: kimi-k2-250711
-
-  gpt-5.1:
-    provider_name: openai
-    model: gpt-5.1
-    max_tokens: 32000
-
-  gpt-5.2:
-    provider_name: openai
-    model: gpt-5.2
-    max_tokens: 32000
-
-  MiniMax-M2:
-    provider_name: openai
-    model: MiniMax-M2
-
-  deepseek-v3.1:
-    provider_name: openai
-    model: deepseek-v3.1
-    max_tokens: 32000
-
-  deepseek-v3.2:
-    provider_name: openai
-    model: DeepSeek-V3.2
-    max_tokens: 32000
-
-  deepSeek-v3.2-thinking:
-    provider_name: openai
-    model: DeepSeek-V3.2-Thinking
-    max_tokens: 32000
-    compatibility_options:
-      reasoning_keep_policy: "current"
-      include_usage: True
-
-  qwen3-max:
-    provider_name: openai
-    model: qwen3-max
-    max_tokens: 32000
-
-  doubao-1.6:
-    provider_name: openai
-    model: doubao-seed-1-6-251015
     max_tokens: 32000
