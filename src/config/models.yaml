@@ -5,11 +5,9 @@
 # Model aliases for different use cases
 aliases:
   # 轻量快速模型，适合对 latency/成本 敏感的场景
-  fast: glm-4.5-air
+  fast: deepseek-chat
 
-  medium: deepseek-chat
-
-  GLM: glm-4.6
+  think: deepseek-reasoner
 
 # Provider configurations for langchain-dev-utils registration
 providers:
@@ -47,4 +45,9 @@ models:
   deepseek-chat:
     provider_name: openai
     model: deepseek-chat
+    max_tokens: 32000
+
+  deepseek-reasoner:
+    provider_name: openai
+    model: deepseek-reasoner
     max_tokens: 32000
