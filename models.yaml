@@ -14,7 +14,7 @@ providers:
   openai:
     provider_name: openai
     base_url: https://www.dmxapi.cn/v1
-    api_key: sk-Heuh6YVeOYJymE0Lua5BRY9FTXaGooTPvBmaoyfissFoeBLu
+    api_key: sk-j5N9SbPZ7QwghFt2EBwQSEaXGwJu0l01qxYulc4gJLaFkLXB
     compatibility_options:
       supported_tool_choice: ["auto", "none", "required", "specific"]
       supported_response_format: ["json_schema", "json_mode"]
@@ -36,18 +36,19 @@ models:
   glm-4.6:
     provider_name: zhipu
     model: glm-4.6
-    max_tokens: 32000
+    max_tokens: 8192
 
   glm-4.5-air:
     provider_name: zhipu
     model: glm-4.5-air
+    max_tokens: 8192
 
   deepseek-chat:
     provider_name: openai
     model: deepseek-chat
-    max_tokens: 32000
+    max_tokens: 8192
 
   deepseek-reasoner:
     provider_name: openai
     model: deepseek-reasoner
-    max_tokens: 32000
+    max_tokens: 8192
