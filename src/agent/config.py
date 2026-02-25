@@ -64,6 +64,11 @@ class Configuration(BaseSettings):
         description="Model key for planner phase"
     )
 
+    prd_model: str = Field(
+        default="fast",
+        description="Model key for PRD generation"
+    )
+
 
     @classmethod
     def from_runnable_config(cls, config: Dict[str, Any]) -> "Configuration":

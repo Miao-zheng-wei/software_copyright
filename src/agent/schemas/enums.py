@@ -1,14 +1,10 @@
 from enum import Enum
 
 class Stage(str, Enum):
-    """deepresearch运行阶段"""
+    """软件版权系统运行阶段"""
 
     COORDINATOR = "coordinator"
     PLAN = "plan"  # 规划
-    RESEARCH = "research"  # 研究
-    REPORT = "report"  # 报告
-    COMPLETED = "completed"  # 已完成
-    CANCELLED = "cancelled"  # 已取消
 
 class EventType(str, Enum):
     MSG_CHUNK = "msg_chunk"
@@ -24,3 +20,10 @@ class EventType(str, Enum):
     FILE = "file"  # generic file event (replaces report_file)
     SESSION_STATUS = "session_status"
     SESSION_TITLE = "session_title"
+
+
+class ResumeAction(str, Enum):
+    """用户反馈动作类型"""
+    ACCEPT = "accept"  # 接受
+    EDIT = "edit"  # 修改
+    END = "end"  # 结束/取消
