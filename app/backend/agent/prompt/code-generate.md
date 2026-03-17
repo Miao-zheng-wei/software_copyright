@@ -6,6 +6,9 @@
 **静态HTML内容：**
 {{ static_html }}
 
+**最终用户手册内容：**
+{{ manual_final }}
+
 **代码框架计划：**
 {{ code_plan }}
 

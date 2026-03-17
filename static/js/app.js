@@ -557,6 +557,7 @@ const app = createApp({
                                     updateStep3(currentPrdConfirmedMessage.value);
 
                                     // 展示手册详情面板（主视图），而不是旧的幕式弹窗
+                                    currentPrdDetailMessage.value = currentPrdConfirmedMessage.value;
                                     showManualDetail.value = true;
                                     showManualConfirm.value = false;
                                     manualViewMode.value = 'preview';
@@ -1455,6 +1456,13 @@ const app = createApp({
                             }
                         }, 500);
                     }
+                    // 步骤3 (确认最终手册)
+                    else if (currentPrdDetailMessage.value && currentPrdDetailMessage.value.selectedStep === 3 && !extraContent) {
+                        currentStep.value = 4; // 进入代码文档生成阶段
+                        showManualDetail.value = false; // 关闭手册面板
+                        showPrdDetail.value = false; // 同时彻底关闭PRD面板，防止布局残留
+                        addMessage('assistant', '手册内容已确认，正在为您生成全套源代码...');
+                    }
                 } else if (action === 'REJECT') {
                     showManualFeedback.value = false;
                     showManualEdit.value = false;
@@ -1972,21 +1980,27 @@ const app = createApp({
 
         // 切换 prd_confirmed 气泡的详情视图
         const togglePrdDetail = (msg) => {
-            if (msg) {
+            console.log('togglePrdDetail called with:', msg ? msg.id : 'null');
+            if (msg && msg.id) {
                 currentPrdDetailMessage.value = msg;
                 showPrdDetail.value = true;
+                showManualDetail.value = false; // 互斥，确保布局正确
             } else {
                 showPrdDetail.value = false;
+                showManualDetail.value = false; // 彻底清除，恢复布局
             }
         };
 
         // 切换用户手册详情视图
         const toggleManualDetail = (msg) => {
-            if (msg) {
+            console.log('toggleManualDetail called with:', msg ? msg.id : 'null');
+            if (msg && msg.id) {
                 currentPrdDetailMessage.value = msg;
                 showManualDetail.value = true;
+                showPrdDetail.value = false; // 互斥
             } else {
                 showManualDetail.value = false;
+                showPrdDetail.value = false; // 彻底清除，恢复布局
             }
         };
 

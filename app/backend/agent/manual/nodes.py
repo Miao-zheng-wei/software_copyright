@@ -673,6 +673,55 @@ async def manual_img_upload_node(
             "manual_final": manual_final,
             "uploaded_images": uploaded_images,
         },
-        goto="code_subgraph",
+        goto="manual_final",
     )
+
+
+def manual_final_node(
+    state: ManualState,
+    writer: StreamWriter,
+) -> Command[Literal["code_subgraph", "__end__"]]:
+    """完整文档展示节点，确认后进入代码生成子图。"""
+    logger.info("Entering manual_final_node - Complete document display")
+
+    manual_final = state.get("manual_final", "")
+    message_id = generate_id()
+    
+    writer({
+        "event": EventType.MSG_FORM,
+        "data": {
+            "msg_id": message_id,
+            "content": manual_final,
+            "type": "MANUAL_FINAL",
+            "interrupt": True,
+        },
+    })
+
+    while True:
+        feedback_message: HumanMessage = interrupt("Please review the final document and confirm to proceed to code generation.")
+        feedback = json.loads(feedback_message.content)
+        action = feedback.get("action")
+        
+        logger.info(f"manual_final_node received action: {action}")
+
+        if action == ResumeAction.END:
+            return Command(goto="__end__")
+        elif action == ResumeAction.ACCEPT or action == ResumeAction.APPROVE:
+            # 如果用户在最终界面进行了“直接修改”并保存，这里会收到最新的 content
+            new_content = feedback.get("content")
+            update_dict = {}
+            if new_content and len(new_content) > 50: # 简单的长度验证，防止异常空值覆盖
+                logger.info(f"User provided final content during confirmation. Length: {len(new_content)}")
+                update_dict["manual_final"] = new_content
+
+            logger.info("Final document confirmed, jumping to code generation subgraph")
+            return Command(
+                update=update_dict,
+                goto="code_subgraph"
+            )
+        else:
+            # 允许用户在这里继续修改，或者根据需求返回之前的节点
+            # 为了简单起见，这里目前支持确认跳转
+            logger.warning(f"Action {action} not fully handled in manual_final_node, waiting for accept")
+            continue
 

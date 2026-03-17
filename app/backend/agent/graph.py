@@ -10,6 +10,7 @@ from app.backend.agent.manual import (
     manual_human_feedback_node,
     manual_html_generate_node,
     manual_img_upload_node,
+    manual_final_node,
 )
 from app.backend.agent.code import (
     CodeState,
@@ -40,6 +41,7 @@ def build_main_graph() -> StateGraph:
     graph.add_node("manual_human_feedback", manual_human_feedback_node)
     graph.add_node("manual_html_generate", manual_html_generate_node)
     graph.add_node("manual_img_upload", manual_img_upload_node)
+    graph.add_node("manual_final", manual_final_node)
 
     code_builder = StateGraph(CodeState)
     code_builder.add_node("code_plan", code_plan_node)
@@ -101,7 +103,8 @@ def build_main_graph() -> StateGraph:
     # 不需要为 prd_redisplay 添加条件路由，因为这个节点也直接返回 goto
     
     # Manual 节点也直接在主图中，通过 Command 返回 goto
-    graph.add_edge("manual_img_upload", "code_subgraph")
+    graph.add_edge("manual_img_upload", "manual_final")
+    graph.add_edge("manual_final", "code_subgraph")
     graph.add_edge("code_subgraph", "archive_subgraph")
     graph.add_edge("archive_subgraph", END)
 

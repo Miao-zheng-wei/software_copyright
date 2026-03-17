@@ -219,7 +219,7 @@
                                 <div class="tool-expanded-steps">
                                     <div v-for="(step, index) in msg.steps" :key="index" 
                                          :class="['tool-step-item', step.status, { selected: msg.selectedStep === index }]"
-                                         @click="togglePrdDetail(msg); selectPrdStep(msg, index)">
+                                         @click="((msg.originalToolName && msg.originalToolName === 'prd_confirmed') ? toggleManualDetail(msg) : togglePrdDetail(msg)); selectPrdStep(msg, index)">
                                         <div class="tool-step-icon-wrapper">
                                             <i v-if="step.status === 'completed'" class="fas fa-check tool-step-icon"></i>
                                             <i v-else-if="step.status === 'in-progress'" class="fas fa-spinner fa-spin tool-step-icon"></i>
@@ -607,15 +607,15 @@
                     </div>
                     
                     <!-- 用户手册显示窗口 -->
-                    <div v-if="showManualDetail" class="prd-detail-container" :class="{ 'regenerating': manualRegenerating || showManualVersionSelect }">
+                    <div v-if="showManualDetail || showPrdDetail" class="prd-detail-container" :class="{ 'regenerating': manualRegenerating || showManualVersionSelect }">
                         <div class="prd-detail-header integrated">
                             <div class="header-left">
                                 <div class="prd-detail-title">
-                                    <h3>{{ currentPrdDetailMessage.steps[currentPrdDetailMessage.selectedStep] ? currentPrdDetailMessage.steps[currentPrdDetailMessage.selectedStep].name : '用户手册' }}</h3>
+                                    <h3>{{ (currentPrdDetailMessage && currentPrdDetailMessage.steps && currentPrdDetailMessage.steps[currentPrdDetailMessage.selectedStep]) ? currentPrdDetailMessage.steps[currentPrdDetailMessage.selectedStep].name : '详情查看' }}</h3>
                                 </div>
 
                                 <!-- 集成式选项卡：仅在步骤 0 (生成手册) 显示 -->
-                                <div v-if="currentPrdDetailMessage.selectedStep === 0" class="manual-integrated-tabs">
+                                <div v-if="currentPrdDetailMessage && currentPrdDetailMessage.selectedStep === 0" class="manual-integrated-tabs">
                                     <div class="manual-tab-link" :class="{ active: manualActiveTab === 'content' }" @click="manualActiveTab = 'content'">
                                         <i class="fas fa-file-alt"></i> 手册正文
                                     </div>
@@ -632,7 +632,7 @@
                             </div>
                         </div>
                         <div class="prd-detail-content-simple" id="detail-container" @scroll="handleContainerScroll">
-                            <div v-if="currentPrdDetailMessage.selectedStep !== undefined && currentPrdDetailMessage.steps[currentPrdDetailMessage.selectedStep]" style="height: 100%; display: flex; flex-direction: column;">
+                            <div v-if="currentPrdDetailMessage && currentPrdDetailMessage.selectedStep !== undefined && currentPrdDetailMessage.steps && currentPrdDetailMessage.steps[currentPrdDetailMessage.selectedStep]" style="height: 100%; display: flex; flex-direction: column;">
                                 <div v-if="manualRegenerating || showManualVersionSelect" class="version-comparison-container" style="flex: 1; display: flex; overflow: hidden; padding: 0 20px;">
                                     <div class="version-panel new-version" id="manual-new-scroll" @scroll="handleContainerScroll" style="flex: 1; padding: 20px; border-right: 2px solid #e9ecef; overflow-y: auto; display: flex; flex-direction: column;">
                                         <h4 style="margin-top: 0; margin-bottom: 15px; color: #495057; text-align: center;">
@@ -764,11 +764,11 @@
                                     </div>
 
                                     <!-- 步骤 1: 软件原型 (HTML) -->
-                                    <div v-else-if="currentPrdDetailMessage.selectedStep === 1" style="padding: 0; display: flex; flex-direction: column; height: 100%;">
-                                        <div class="form-content">
-                                            <div class="form-header" style="margin-bottom: 5px;">
-                                                <i class="fas fa-laptop-code" style="color: #6366f1; font-size: 24px;"></i>
-                                                <h3 style="margin: 0; font-size: 1.25rem;">
+                                    <div v-else-if="currentPrdDetailMessage.selectedStep === 1" style="padding: 20px; display: flex; flex-direction: column;">
+                                        <div style="display: flex; flex-direction: column; width: 100%;">
+                                            <div class="form-header" style="margin-bottom: 25px; border-bottom: 2px solid #e5e7eb; padding-bottom: 15px;">
+                                                <i class="fas fa-laptop-code" style="color: #6366f1; font-size: 28px;"></i>
+                                                <h3 style="margin: 0; font-size: 1.5rem; font-weight: 800; color: #1f2937;">
                                                     <span v-if="htmlGenerating"><i class="fas fa-spinner fa-spin" style="margin-right:8px; color:#6366f1;"></i>正在生成软件原型项目...</span>
                                                     <span v-else>软件原型项目已就绪 <i class="fas fa-check-circle" style="color: #10b981; margin-left: 5px;"></i></span>
                                                 </h3>
@@ -857,11 +857,11 @@
                                     </div>
 
                                     <!-- 步骤 2: 图片上传 -->
-                                    <div v-else-if="currentPrdDetailMessage.selectedStep === 2" style="padding: 0; display: flex; flex-direction: column; height: 100%;">
-                                        <div class="form-content">
-                                            <div class="form-header" style="margin-bottom: 15px;">
-                                                <i class="fas fa-camera-retro" style="color: #10b981; font-size: 24px;"></i>
-                                                <h3 style="margin: 0; font-size: 1.25rem;">上传配套截图</h3>
+                                    <div v-else-if="currentPrdDetailMessage.selectedStep === 2" style="padding: 20px; display: flex; flex-direction: column;">
+                                        <div style="display: flex; flex-direction: column; width: 100%;">
+                                            <div class="form-header" style="margin-bottom: 25px; border-bottom: 2px solid #e5e7eb; padding-bottom: 15px;">
+                                                <i class="fas fa-camera-retro" style="color: #10b981; font-size: 28px;"></i>
+                                                <h3 style="margin: 0; font-size: 1.5rem; font-weight: 800; color: #1f2937;">上传配套截图</h3>
                                             </div>
                                             <div style="background: #ecfdf5; padding: 15px; border-radius: 12px; margin-bottom: 20px; border: 1px solid #d1fae5;">
                                                 <p style="margin: 0; font-size: 0.9rem; color: #065f46; line-height: 1.4;">
@@ -913,22 +913,32 @@
                                     <!-- 通用 Markdown 预览 (步骤 0, 3) -->
                                     <div v-else-if="currentPrdDetailMessage.steps[currentPrdDetailMessage.selectedStep] && currentPrdDetailMessage.steps[currentPrdDetailMessage.selectedStep].content" class="markdown-preview" style="padding: 0; display: flex; flex-direction: column; height: 100%;">
                                         <!-- Step 3 Final Actions -->
-                                        <div v-if="currentPrdDetailMessage.selectedStep === 3" style="margin: 20px; margin-bottom: 5px; display: flex; gap: 12px; background: #f0f9ff; padding: 20px; border-radius: 12px; border: 1px solid #bae6fd; align-items: center;">
+                                        <!-- Step 3 Final Actions - Compact Premium Design -->
+                                        <div v-if="currentPrdDetailMessage.selectedStep === 3" 
+                                             style="margin: 10px 25px; display: flex; gap: 15px; background: linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%); padding: 12px 20px; border-radius: 12px; border: 1px solid #bae6fd; align-items: center; box-shadow: 0 2px 10px rgba(186, 230, 253, 0.3);">
                                             <div style="flex: 1;">
-                                                <h4 style="margin: 0 0 5px 0; color: #0369a1; font-size: 1.1rem; display: flex; align-items: center; gap: 8px;">
-                                                    <i class="fas fa-check-circle" style="color: #0ea5e9;"></i>
-                                                    正式版本已生成
+                                                <h4 style="margin: 0 0 4px 0; color: #0369a1; font-size: 1.15rem; display: flex; align-items: center; gap: 8px; font-weight: 700;">
+                                                    <i class="fas fa-check-double" style="color: #0ea5e9; font-size: 1.2rem;"></i>
+                                                    正式版本已就绪
                                                 </h4>
-                                                <p style="margin: 0; color: #0c4a6e; font-size: 0.88rem;">图片已成功嵌入，您可以查看在线精美网页版或直接下载 PDF 文件。</p>
+                                                <p style="margin: 0; color: #075985; font-size: 0.88rem; line-height: 1.5; font-weight: 500;">
+                                                    图片已根据您的核对结果完美嵌入。您可以预览网页或下载 PDF 文件。
+                                                </p>
                                             </div>
-                                            <div style="display: flex; gap: 10px;">
+                                            <div style="display: flex; gap: 8px;">
                                                 <a :href="currentPrdDetailMessage.steps[3].file_url" target="_blank" 
-                                                   style="display: inline-flex; align-items: center; gap: 8px; background: white; color: #0369a1; padding: 10px 18px; border-radius: 8px; text-decoration: none; font-weight: 600; border: 1px solid #0369a1; font-size: 0.9rem; transition: all 0.2s;">
-                                                    <i class="fas fa-eye"></i> 在线预览
+                                                   style="display: inline-flex; align-items: center; gap: 6px; background: rgba(255, 255, 255, 0.9); color: #0EA5E9; padding: 8px 16px; border-radius: 8px; text-decoration: none; font-weight: 600; border: 1.5px solid #0EA5E9; font-size: 0.85rem; transition: all 0.2s ease;"
+                                                   onmouseover="this.style.background='#0EA5E9'; this.style.color='white';"
+                                                   onmouseout="this.style.background='rgba(255, 255, 255, 0.9)'; this.style.color='#0EA5E9';"
+                                                >
+                                                    <i class="fas fa-external-link-alt"></i> 预览
                                                 </a>
                                                 <a :href="currentPrdDetailMessage.steps[3].file_url.replace('/download/', '/pdf/')" target="_blank"
-                                                   style="display: inline-flex; align-items: center; gap: 8px; background: #0369a1; color: white; padding: 10px 18px; border-radius: 8px; text-decoration: none; font-weight: 600; border: 1px solid #0369a1; font-size: 0.9rem; transition: all 0.2s;">
-                                                    <i class="fas fa-file-pdf"></i> 下载 PDF
+                                                   style="display: inline-flex; align-items: center; gap: 6px; background: #0EA5E9; color: white; padding: 8px 16px; border-radius: 8px; text-decoration: none; font-weight: 600; border: 1.5px solid #0EA5E9; font-size: 0.85rem; transition: all 0.2s ease;"
+                                                   onmouseover="this.style.background='#0284c7'; this.style.borderColor='#0284c7';"
+                                                   onmouseout="this.style.background='#0EA5E9'; this.style.borderColor='#0EA5E9';"
+                                                >
+                                                    <i class="fas fa-file-pdf"></i> 下载
                                                 </a>
                                             </div>
                                         </div>
@@ -993,21 +1003,34 @@
                                     </div>
                                 </div>
                                 
-                                <!-- 用户手册审核按钮区域 - 只在步骤0（生成手册）完成时显示 -->
-                                <div v-if="currentPrdDetailMessage.selectedStep === 0 && currentPrdDetailMessage.steps[0].status === 'completed' && !manualRegenerating && !showManualVersionSelect" class="form-actions" style="padding: 15px; border-top: 1px solid #e9ecef; margin: 0;">
+                                <!-- 用户手册审核按钮区域 -->
+                                <div v-if="(currentPrdDetailMessage.selectedStep === 0 || currentPrdDetailMessage.selectedStep === 3) && currentPrdDetailMessage.steps[currentPrdDetailMessage.selectedStep].status === 'completed' && !manualRegenerating && !showManualVersionSelect" class="form-actions" style="padding: 15px; border-top: 1px solid #e9ecef; margin: 0;">
                                     <template v-if="!showManualEdit">
-                                        <button class="form-btn secondary" @click="showManualEdit = true; manualEditMode = 'feedback';" :disabled="isManualSubmitting">
-                                            <i class="fas fa-comment-dots"></i>
-                                            修改意见
-                                        </button>
-                                        <button class="form-btn secondary" @click="showManualEdit = true; manualEditMode = 'direct'; manualViewMode = 'edit';" :disabled="isManualSubmitting">
-                                            <i class="fas fa-edit"></i>
-                                            直接修改
-                                        </button>
-                                        <button class="form-btn primary" @click="submitManualFeedback('APPROVE')" :disabled="isManualSubmitting">
-                                            <i class="fas fa-check"></i>
-                                            确认通过
-                                        </button>
+                                        <!-- Step 0 选项：保留修改和直接编辑 -->
+                                        <template v-if="currentPrdDetailMessage.selectedStep === 0">
+                                            <button class="form-btn secondary" @click="showManualEdit = true; manualEditMode = 'feedback';" :disabled="isManualSubmitting">
+                                                <i class="fas fa-comment-dots"></i>
+                                                修改意见
+                                            </button>
+                                            <button class="form-btn secondary" @click="showManualEdit = true; manualEditMode = 'direct'; manualViewMode = 'edit';" :disabled="isManualSubmitting">
+                                                <i class="fas fa-edit"></i>
+                                                直接修改
+                                            </button>
+                                            <button class="form-btn primary highlight" @click="submitManualFeedback('APPROVE')" :disabled="isManualSubmitting">
+                                                <i class="fas fa-check"></i>
+                                                确认通过
+                                            </button>
+                                        </template>
+                                        <!-- Step 3 选项：仅保留进入代码生成 -->
+                                        <template v-else-if="currentPrdDetailMessage.selectedStep === 3">
+                                            <button class="form-btn primary highlight" 
+                                                    style="width: 100%; justify-content: center; height: 50px; font-size: 1.1rem; border-radius: 12px; background: linear-gradient(135deg, #6366f1 0%, #a855f7 100%); border: none;"
+                                                    @click="submitManualFeedback('APPROVE')" 
+                                                    :disabled="isManualSubmitting">
+                                                <span>确认并通过，进入代码生成</span>
+                                                <i class="fas fa-arrow-right" style="margin-left: 10px;"></i>
+                                            </button>
+                                        </template>
                                     </template>
                                 </div>
                                 

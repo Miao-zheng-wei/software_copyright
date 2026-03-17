@@ -6,6 +6,7 @@ from langgraph.graph import add_messages
 class CodeInputState(TypedDict):
     prd_content: str
     static_html: str
+    manual_final: str
     messages: Annotated[list[BaseMessage], add_messages]
 
 

@@ -44,6 +44,7 @@ async def code_plan_node(
     code_state = {
         "prd_content": state.get("prd_content", ""),
         "static_html": state.get("static_html", ""),
+        "manual_final": state.get("manual_final", ""),
     }
 
     invoke_messages = apply_prompt_template("code-plan", code_state, configurable)
@@ -132,6 +133,7 @@ async def code_generate_node(
         "code_plan": state.get("code_plan", {}),
         "prd_content": state.get("prd_content", ""),
         "static_html": state.get("static_html", ""),
+        "manual_final": state.get("manual_final", ""),
     }
 
     invoke_messages = apply_prompt_template("code-generate", code_state, configurable)

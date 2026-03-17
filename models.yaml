@@ -5,7 +5,7 @@
 # Model aliases for different use cases
 aliases:
   # 轻量快速模型，适合对 latency/成本 敏感的场景
-  fast: GLM-4.7
+  fast: deepseek-chat
   think: deepseek-reasoner
   reasoning: deepseek-reasoner
 
