@@ -1,0 +1,1117 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>软件版权智能体 - 软著申请助手</title>
+    <!-- Vue 3 -->
+    <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+    <!-- Marked -->
+    <script src="https://cdn.bootcdn.net/ajax/libs/marked/9.1.6/marked.min.js"></script>
+    <!-- Font Awesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="/static/css/styles.css?v=32">
+</head>
+
+<body>
+    <div class="floating-decoration"></div>
+    <div class="floating-decoration"></div>
+    <div class="floating-decoration"></div>
+
+    <div id="app">
+        <!-- 手册核对界面：移动到此处以确保 position: fixed 真正贴顶 -->
+        <div v-if="showManualConfirm" class="manual-confirm-container">
+            <!-- 顶栏：标题与选项卡集成 -->
+            <div class="manual-header-box integrated">
+                <div class="header-left">
+                    <div class="title-text">
+                        <i class="fas fa-book" style="color: #6366f1; font-size: 1.4rem;"></i>
+                        <span>生成手册</span>
+                    </div>
+                    
+                    <!-- 集成选项卡 -->
+                    <div class="manual-integrated-tabs">
+                        <div class="manual-tab-link" :class="{ active: manualActiveTab === 'content' }" @click="manualActiveTab = 'content'">
+                            <i class="fas fa-file-alt"></i> 手册正文
+                        </div>
+                        <div class="manual-tab-link" :class="{ active: manualActiveTab === 'images' }" @click="manualActiveTab = 'images'">
+                            <i class="fas fa-images"></i> 图片要求
+                        </div>
+                    </div>
+                </div>
+
+                <div class="header-right">
+                    <div class="mode-toggle-group">
+                        <div class="mode-toggle-btn" :class="{ active: manualViewMode === 'preview' }" @click="manualViewMode = 'preview'">
+                            <i class="fas fa-eye"></i> 预览
+                        </div>
+                        <div class="mode-toggle-btn" :class="{ active: manualViewMode === 'edit' }" @click="manualViewMode = 'edit'">
+                            <i class="fas fa-pen-nib"></i> 编辑
+                        </div>
+                    </div>
+                    <button class="close-btn" @click="cancelManualConfirm">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 内容展示区 -->
+            <div class="manual-scroll-display integrated-bg custom-scrollbar">
+                <div class="manual-content-wrapper">
+                    <!-- 手册正文 -->
+                    <div v-show="manualActiveTab === 'content'" class="manual-document-sheet">
+                        <div v-if="manualViewMode === 'preview'" class="manual-preview-section">
+                            <div class="markdown-preview document-style" v-html="parseMarkdown(manualContent)"></div>
+                            
+                            <div v-if="currentPrdDetailMessage && currentPrdDetailMessage.steps && currentPrdDetailMessage.steps[3] && currentPrdDetailMessage.steps[3].file_url" 
+                                    class="manual-download-bar">
+                                <a :href="currentPrdDetailMessage.steps[3].file_url" target="_blank" class="form-btn secondary">
+                                    <i class="fas fa-external-link-alt"></i> 在线预览
+                                </a>
+                                <a :href="currentPrdDetailMessage.steps[3].file_url.replace('/download/', '/pdf/')" target="_blank" class="form-btn primary">
+                                    <i class="fas fa-file-pdf"></i> 下载 PDF
+                                </a>
+                            </div>
+                        </div>
+                        <div v-else class="manual-full-editor">
+                            <textarea 
+                                v-model="manualContent"
+                                class="markdown-raw-textarea" 
+                                placeholder="在此依据 Markdown 语法修改手册正文内容...">
+                            </textarea>
+                        </div>
+                    </div>
+
+                    <!-- 图片要求 -->
+                    <div v-show="manualActiveTab === 'images'" class="manual-images-sheet">
+                        <div v-if="imgDescriptions && imgDescriptions.length > 0" class="image-req-grid">
+                            <div v-for="(desc, index) in imgDescriptions" :key="index" class="image-req-card new-style">
+                                <div class="card-tag">插槽 #{{index + 1}}</div>
+                                <div class="card-content">{{desc}}</div>
+                            </div>
+                        </div>
+                        <div v-else class="empty-placeholder">
+                            <i class="fas fa-images"></i>
+                            <p>暂无图片说明数据</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 底部操作栏 -->
+            <div class="manual-bottom-bar integrated">
+                <template v-if="manualViewMode === 'preview'">
+                    <button class="form-btn secondary" @click="showManualEdit = true" v-if="!showManualEdit">
+                        <i class="fas fa-comment-dots"></i> 修改意见
+                    </button>
+                    <button class="form-btn secondary" @click="manualViewMode = 'edit'" v-if="!showManualEdit">
+                        <i class="fas fa-edit"></i> 直接修改
+                    </button>
+                    <button class="form-btn primary highlight" @click="submitManual('ACCEPT')" :disabled="isManualSubmitting" v-if="!showManualEdit">
+                        <i class="fas fa-check"></i>
+                        {{ (currentPrdDetailMessage && currentPrdDetailMessage.selectedStep === 3) ? '确认通过' : '下一步' }}
+                    </button>
+                </template>
+                <div v-else class="edit-actions">
+                    <button class="form-btn secondary" @click="manualViewMode = 'preview'">取消</button>
+                    <button class="form-btn primary" @click="submitManual('ACCEPT')" :disabled="isManualSubmitting">保存提交</button>
+                </div>
+
+                <!-- 修改意见浮层 -->
+                <div v-if="showManualEdit && manualViewMode === 'preview'" class="manual-feedback-popup">
+                    <h4><i class="fas fa-comment-dots"></i> 提交修改意见</h4>
+                    <textarea v-model="manualFeedback" placeholder="请输入修改意见..."></textarea>
+                    <div class="popup-actions">
+                        <button class="form-btn primary" @click="submitManualFeedback('REJECT')">提交</button>
+                        <button class="form-btn secondary" @click="showManualEdit = false">取消</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="main-layout">
+            <div class="sidebar">
+                <div class="sidebar-header">
+                    <h2>软件版权智能体</h2>
+                    <p>全流程软著申请助手</p>
+                </div>
+                <div class="sidebar-content">
+                    <div class="progress-container">
+                        <div class="progress-title">申请流程进度</div>
+                        <div class="progress-steps-vertical">
+                            <div :class="['progress-step-vertical', { active: currentStep === 1, completed: currentStep > 1 }]">
+                                <div class="progress-icon-vertical"><i class="fas fa-lightbulb"></i></div>
+                                <div class="progress-label-wrapper">
+                                    <div class="progress-label-vertical">需求确认</div>
+                                </div>
+                            </div>
+                            <div :class="['progress-step-vertical', { active: currentStep === 2, completed: currentStep > 2 }]">
+                                <div class="progress-icon-vertical"><i class="fas fa-file-alt"></i></div>
+                                <div class="progress-label-wrapper">
+                                    <div class="progress-label-vertical">PRD生成</div>
+                                </div>
+                            </div>
+
+                            <div :class="['progress-step-vertical', { active: currentStep === 3, completed: currentStep > 3 }]">
+                                <div class="progress-icon-vertical"><i class="fas fa-book-open"></i></div>
+                                <div class="progress-label-wrapper">
+                                    <div class="progress-label-vertical">手册生成</div>
+                                </div>
+                            </div>
+                            <div :class="['progress-step-vertical', { active: currentStep === 4, completed: currentStep > 4 }]">
+                                <div class="progress-icon-vertical"><i class="fas fa-code"></i></div>
+                                <div class="progress-label-wrapper">
+                                    <div class="progress-label-vertical">代码文档</div>
+                                </div>
+                            </div>
+                            <div :class="['progress-step-vertical', { active: currentStep === 5, completed: currentStep > 5 }]">
+                                <div class="progress-icon-vertical"><i class="fas fa-archive"></i></div>
+                                <div class="progress-label-wrapper">
+                                    <div class="progress-label-vertical">材料归档</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="history-container">
+                        <div class="history-title">历史记录</div>
+                        <div class="history-list">
+                            <div class="history-item" v-for="(item, index) in historyRecords" :key="index" @click="loadHistory(item)">
+                                <div class="history-item-icon"><i class="fas fa-history"></i></div>
+                                <div class="history-item-content">
+                                    <div class="history-item-title">{{ item.title }}</div>
+                                    <div class="history-item-time">{{ item.time }}</div>
+                                </div>
+                            </div>
+                            <div v-if="historyRecords.length === 0" class="history-empty">
+                                <i class="fas fa-inbox"></i>
+                                <p>暂无历史记录</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="main-content" :class="{ 
+                'with-requirement-confirm': showRequirementConfirm, 
+                'with-manual-confirm': showManualConfirm,
+                'with-prd-detail': showPrdDetail, 
+                'with-manual-detail': showManualDetail,
+                'comparing-manual': manualRegenerating || showManualVersionSelect
+            }">
+                <div class="chat-and-requirement-container">
+                    <div class="chat-container" id="chat-container" @scroll="handleContainerScroll">
+                <div v-for="msg in messages" :key="msg.id" :class="['message', msg.role]">
+                    <div class="avatar">{{ msg.role === 'user' ? 'U' : 'AI' }}</div>
+                    <div class="message-content" :class="{ 'markdown-content': msg.role === 'assistant' }">
+                        <div v-if="msg.role === 'user'" v-html="msg.content"></div>
+                        <div v-else>
+                            <div v-if="msg.toolName && msg.originalToolName === 'prd_confirmed'" class="tool-calling-expanded">
+                                <div class="tool-expanded-header">
+                                    <div class="tool-expanded-icon">
+                                        <i class="fas fa-book-open"></i>
+                                    </div>
+                                    <div class="tool-expanded-title">
+                                        <h4>用户手册</h4>
+                                    </div>
+                                </div>
+                                <div class="tool-expanded-steps">
+                                    <div v-for="(step, index) in msg.steps" :key="index" 
+                                         :class="['tool-step-item', step.status, { selected: msg.selectedStep === index }]"
+                                         @click="togglePrdDetail(msg); selectPrdStep(msg, index)">
+                                        <div class="tool-step-icon-wrapper">
+                                            <i v-if="step.status === 'completed'" class="fas fa-check tool-step-icon"></i>
+                                            <i v-else-if="step.status === 'in-progress'" class="fas fa-spinner fa-spin tool-step-icon"></i>
+                                            <i v-else class="far fa-clock tool-step-icon"></i>
+                                        </div>
+                                        <div class="tool-step-name">{{ step.name }}</div>
+                                        <div class="tool-step-action">
+                                            <i class="fas fa-chevron-right"></i>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div v-else-if="msg.toolName" class="tool-calling" 
+                                 @click="msg.originalToolName === 'requirement_confirmed' 
+                                            ? toggleReadonlyRequirement(msg.confirmedRequirement) 
+                                            : (msg.originalToolName === 'handoff_to_requirement_confirm' && toggleCoordinateMessage(msg.coordinateMessage))">
+                                <div class="tool-icon">
+                                    <i v-if="msg.originalToolName === 'handoff_to_requirement_confirm'" class="fas fa-file-contract"></i>
+                                    <i v-else-if="msg.originalToolName === 'requirement_confirmed'" class="fas fa-check-double"></i>
+                                </div>
+                                <div class="tool-info">
+                                    <div class="tool-name">{{ msg.originalToolName === 'handoff_to_requirement_confirm' ? 'handoff_to_requirement_confirm' : 'requirement_confirmed' }}</div>
+                                    <div class="tool-loading">{{ msg.originalToolName === 'handoff_to_requirement_confirm' ? '核心信息收集完整，准备生成软著需求' : '需求已确认，点击查看详情' }}</div>
+                                </div>
+                            </div>
+                            <div v-else>
+                                <div v-if="msg.isStreaming && !msg.content" class="loading-progress">
+                                    <div class="loading-spinner">
+                                        <div class="spinner-circle"></div>
+                                    </div>
+                                </div>
+                                <div v-html="msg.displayContent"></div>
+                                <div v-if="msg.isStreaming && !msg.toolName && msg.content" class="typing-indicator">
+                                    <span></span>
+                                    <span></span>
+                                    <span></span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div v-if="showPrdFeedback || prdRegenerating" class="message assistant">
+                    <div class="avatar">AI</div>
+                    <div class="message-content">
+                        <div class="form-content">
+                            <div class="form-header">
+                                <i class="fas fa-file-alt" style="color: #667eea; font-size: 20px;"></i>
+                                <h3>PRD 审核反馈</h3>
+                            </div>
+                            
+                            <!-- 流式显示PRD内容 -->
+                            <div v-if="prdContent" class="markdown-content" id="prd-scroll-container" @scroll="handleContainerScroll"
+                                v-html="parseMarkdown(prdContent)"></div>
+                            
+                            <!-- 加载状态 -->
+                            <div v-if="!prdContent && !prdRegenerateComplete" style="text-align: center; padding: 20px;">
+                                <div class="loading-progress">
+                                    <div class="loading-spinner">
+                                        <div class="spinner-circle"></div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div v-if="prdRegenerating" style="text-align: center; padding: 20px;">
+                                <div
+                                    style="display: flex; align-items: center; justify-content: center; margin-bottom: 15px;">
+                                    <i class="fas fa-spinner fa-spin"
+                                        style="font-size: 24px; color: #667eea; margin-right: 10px;"></i>
+                                    <span style="font-size: 16px; color: #667eea;">正在重新生成PRD，请稍候...</span>
+                                </div>
+                                <div
+                                    style="width: 100%; height: 6px; background: #e9ecef; border-radius: 3px; overflow: hidden;">
+                                    <div
+                                        style="width: 100%; height: 100%; background: linear-gradient(90deg, #667eea, #764ba2); animation: progress 1.5s ease-in-out infinite;">
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div v-if="prdContent && !prdRegenerating && !showPrdEdit" class="form-actions">
+                                <button class="form-btn primary" @click="submitPrdFeedback('APPROVE')"
+                                    :disabled="isPrdSubmitting">
+                                    <i class="fas fa-check"></i>
+                                    确认通过
+                                </button>
+                                <button class="form-btn secondary" @click="showPrdEdit = true" :disabled="isPrdSubmitting">
+                                    <i class="fas fa-edit"></i>
+                                    修改意见
+                                </button>
+                            </div>
+
+                            <div v-if="showPrdEdit && !prdRegenerating" class="form-actions"
+                                style="background: #f8f9fa; border-radius: 12px; padding: 20px; margin-top: 15px; flex-direction: column; align-items: stretch;">
+                                <h4 style="margin: 0 0 15px 0; color: #495057;">
+                                    <i class="fas fa-edit" style="margin-right: 8px;"></i>
+                                    请输入您的修改意见
+                                </h4>
+                                <textarea v-model="prdFeedback" placeholder="请详细描述您希望修改的内容..."
+                                    style="width: 100%; padding: 12px; border: 1px solid #dee2e6; border-radius: 8px; min-height: 100px; margin-bottom: 15px; font-size: 14px;"></textarea>
+                                <div style="display: flex; gap: 10px;">
+                                    <button class="form-btn primary" @click="submitPrdFeedback('REJECT')"
+                                        :disabled="!prdFeedback.trim() || isPrdSubmitting" style="flex: 1;">
+                                        <i class="fas fa-paper-plane"></i>
+                                        确认修改
+                                    </button>
+                                    <button class="form-btn secondary" @click="showPrdEdit = false; prdFeedback = '';"
+                                        :disabled="isPrdSubmitting" style="flex: 1;">
+                                        <i class="fas fa-times"></i>
+                                        取消
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div v-if="showPrdCompare" class="message assistant">
+                    <div class="avatar">AI</div>
+                    <div class="message-content">
+                        <div class="form-content">
+                            <div class="form-header">
+                                <i class="fas fa-code-branch" style="color: #667eea; font-size: 20px;"></i>
+                                <h3>PRD 版本对比</h3>
+                            </div>
+
+                            <div v-if="prdRegenerateComplete"
+                                style="text-align: center; padding: 15px; background: #d4edda; border-radius: 8px; margin-bottom: 20px;">
+                                <i class="fas fa-check-circle"
+                                    style="font-size: 24px; color: #28a745; margin-right: 10px;"></i>
+                                <span style="color: #155724; font-size: 16px;">PRD重新生成完成</span>
+                            </div>
+
+                            <p style="margin-bottom: 15px; color: #6c757d;">请对比以下两个版本，选择您满意的版本：</p>
+
+                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 20px;">
+                                <div style="border: 2px solid #dee2e6; border-radius: 12px; padding: 15px;">
+                                    <div style="display: flex; align-items: center; margin-bottom: 10px;">
+                                        <i class="fas fa-history" style="color: #6c757d; margin-right: 8px;"></i>
+                                        <h4 style="margin: 0;">原始版本</h4>
+                                    </div>
+                                    <div class="markdown-content" style="max-height: 400px; overflow-y: auto;" id="prd-original-scroll" @scroll="handleContainerScroll"
+                                        v-html="parseMarkdown(originalPrd)"></div>
+                                </div>
+
+                                <div
+                                    style="border: 2px solid #667eea; border-radius: 12px; padding: 15px; background: #f8f9ff;">
+                                    <div style="display: flex; align-items: center; margin-bottom: 10px;">
+                                        <i class="fas fa-star" style="color: #667eea; margin-right: 8px;"></i>
+                                        <h4 style="margin: 0;">修改后版本</h4>
+                                    </div>
+                                    <div class="markdown-content" style="max-height: 400px; overflow-y: auto;" id="prd-rewrite-scroll" @scroll="handleContainerScroll"
+                                        v-html="parseMarkdown(rewritePrd)"></div>
+                                </div>
+                            </div>
+
+                            <div class="form-actions">
+                                <button class="form-btn secondary" @click="selectPrdVersion('original')"
+                                    :disabled="isPrdSubmitting">
+                                    <i :class="isPrdSubmitting ? 'fas fa-spinner fa-spin' : 'fas fa-history'"></i>
+                                    选择原始版本
+                                </button>
+                                <button class="form-btn primary" @click="selectPrdVersion('rewrite')"
+                                    :disabled="isPrdSubmitting">
+                                    <i :class="isPrdSubmitting ? 'fas fa-spinner fa-spin' : 'fas fa-star'"></i>
+                                    选择修改后版本
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div v-if="showManualFeedback" class="message assistant">
+                    <div class="avatar">AI</div>
+                    <div class="message-content">
+                        <div class="form-content">
+                            <div class="form-header">
+                                <i class="fas fa-book" style="color: #17a2b8; font-size: 20px;"></i>
+                                <h3>使用说明书审核</h3>
+                            </div>
+                            <div v-if="manualContent" class="markdown-content" v-html="parseMarkdown(manualContent)"></div>
+
+                            <div v-if="htmlRegenerating" style="text-align: center; padding: 20px;">
+                                <div
+                                    style="display: flex; align-items: center; justify-content: center; margin-bottom: 15px;">
+                                    <i class="fas fa-magic fa-spin"
+                                        style="font-size: 24px; color: #17a2b8; margin-right: 10px;"></i>
+                                    <span style="font-size: 16px; color: #17a2b8;">正在生成说明书预览网页，请稍候...</span>
+                                </div>
+                                <div
+                                    style="width: 100%; height: 6px; background: #e9ecef; border-radius: 3px; overflow: hidden;">
+                                    <div
+                                        style="width: 100%; height: 100%; background: linear-gradient(90deg, #17a2b8, #667eea); animation: progress 1.5s ease-in-out infinite;">
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div v-if="!htmlRegenerating && !manualRegenerating && !showManualEdit" class="form-actions">
+                                <button class="form-btn primary" @click="submitManualFeedback('APPROVE')"
+                                    :disabled="isManualSubmitting">
+                                    <i class="fas fa-check"></i>
+                                    确认通过
+                                </button>
+                                <button class="form-btn secondary" @click="showManualEdit = true"
+                                    :disabled="isManualSubmitting">
+                                    <i class="fas fa-edit"></i>
+                                    修改意见
+                                </button>
+                            </div>
+
+                            <div v-if="showManualEdit && !manualRegenerating" class="form-actions"
+                                style="background: #f8f9fa; border-radius: 12px; padding: 20px; margin-top: 15px; flex-direction: column; align-items: stretch;">
+                                <h4 style="margin: 0 0 15px 0; color: #495057;">
+                                    <i class="fas fa-edit" style="margin-right: 8px;"></i>
+                                    请输入您的修改意见
+                                </h4>
+                                <textarea v-model="manualFeedback" placeholder="请详细描述您希望修改的内容..."
+                                    style="width: 100%; padding: 12px; border: 1px solid #dee2e6; border-radius: 8px; min-height: 100px; margin-bottom: 15px; font-size: 14px;"></textarea>
+                                <div style="display: flex; gap: 10px;">
+                                    <button class="form-btn primary" @click="submitManualFeedback('REJECT')"
+                                        :disabled="!manualFeedback.trim() || isManualSubmitting" style="flex: 1;">
+                                        <i class="fas fa-paper-plane"></i>
+                                        确认修改
+                                    </button>
+                                    <button class="form-btn secondary" @click="showManualEdit = false; manualFeedback = '';"
+                                        :disabled="isManualSubmitting" style="flex: 1;">
+                                        <i class="fas fa-times"></i>
+                                        取消
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+
+
+                <div v-if="showFileUpload" class="message assistant">
+                    <div class="avatar">AI</div>
+                    <div class="message-content">
+                        <div class="form-content">
+                            <div class="form-header">
+                                <i class="fas fa-upload" style="color: #28a745; font-size: 20px;"></i>
+                                <h3>文件上传</h3>
+                            </div>
+                            <p>请上传相关文件以帮助生成软著材料：</p>
+
+                            <div class="upload-area" @click="fileInput.click()" @dragover.prevent="dragOver = true"
+                                @dragleave.prevent="dragOver = false" @drop.prevent="handleDrop" :class="{ dragover }">
+                                <i class="fas fa-cloud-upload-alt upload-icon"></i>
+                                <div class="upload-text">点击或拖拽文件到此处上传</div>
+                                <div class="upload-hint">支持 PDF、Word、图片等格式</div>
+                            </div>
+
+                            <input ref="fileInput" type="file" multiple style="display: none;" @change="handleFileSelect">
+
+                            <div v-if="uploadedFiles.length > 0" class="file-list">
+                                <div v-for="(file, index) in uploadedFiles" :key="index" class="file-item">
+                                    <i class="fas fa-file file-icon"></i>
+                                    <span class="file-name">{{ file.name }}</span>
+                                    <span style="color: #6c757d; font-size: 12px;">{{ formatFileSize(file.size) }}</span>
+                                    <button class="remove-file" @click="removeFile(index)">
+                                        <i class="fas fa-times"></i>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div class="form-actions">
+                                <button class="form-btn primary" @click="uploadFiles">
+                                    <i class="fas fa-upload"></i>
+                                    开始上传
+                                </button>
+                                <button class="form-btn secondary" @click="skipUpload">
+                                    <i class="fas fa-skip"></i>
+                                    跳过上传
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                    </div>
+                    
+                    <!-- 需求确认窗口 -->
+                    <div v-if="showRequirementConfirm" class="requirement-confirm-container">
+                        <div class="requirement-confirm-header">
+                            <div class="requirement-confirm-title">
+                                <h3>需求确认</h3>
+                            </div>
+                            <div class="header-right-actions">
+                                <div class="requirement-confirm-status">
+                                    <div class="status-indicator">
+                                        <i class="far fa-circle"></i>
+                                        <span>待确认</span>
+                                    </div>
+                                </div>
+                                <button class="close-btn" @click="cancelRequirement">
+                                    <i class="fas fa-times"></i>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="requirement-confirm-content">
+                            <div v-if="!editRequirement" class="loading-content">
+                                <div class="requirement-loading-spinner"></div>
+                                <p>正在生成需求文档...</p>
+                            </div>
+                            <div v-else-if="requirementViewMode === 'preview'" class="preview-container">
+                                <div class="markdown-preview document-style" v-html="parseMarkdown(editRequirement)"></div>
+                            </div>
+                            <div v-else-if="requirementViewMode === 'edit'" class="raw-editor-container" style="flex: 1; margin: 0; height: 100%; border: none; box-shadow: none; border-radius: 12px; display: flex;">
+                                <textarea 
+                                    v-model="editRequirement"
+                                    class="markdown-raw-textarea" 
+                                    style="background: #f8fafc; border: 1px solid #e2e8f0; padding: 25px; font-weight: 450; border-radius: 12px; margin: 0; width: 100%; height: 100%;"
+                                    placeholder="在此输入或修改需求内容，支持 Markdown 格式..."
+                                    spellcheck="false">
+                                </textarea>
+                            </div>
+                        </div>
+                        <div class="requirement-confirm-actions">
+                            <template v-if="requirementViewMode === 'preview'">
+                                <button class="form-btn secondary" @click="requirementViewMode = 'edit'" :disabled="!requirementGenerationComplete">
+                                    <i class="fas fa-edit"></i>
+                                    修改需求
+                                </button>
+                                <button class="form-btn primary" @click="submitRequirement" :disabled="!requirementGenerationComplete">
+                                    <i class="fas fa-check"></i>
+                                    确认并继续
+                                </button>
+                            </template>
+                            <template v-else>
+                                <button class="form-btn secondary" @click="requirementViewMode = 'preview'">
+                                    <i class="fas fa-times"></i>
+                                    取消修改
+                                </button>
+                                <button class="form-btn primary" @click="requirementViewMode = 'preview'">
+                                    <i class="fas fa-check-circle"></i>
+                                    完成修改
+                                </button>
+                            </template>
+                        </div>
+                    </div>
+                    
+                             <!-- 手册核对区域已移动至根节点 -->
+
+
+                    <!-- 只读模式需求确认窗口 -->
+                    <div v-if="showReadonlyRequirement" class="requirement-confirm-container readonly">
+                        <div class="requirement-confirm-header">
+                            <div class="requirement-confirm-title">
+                                <h3>需求详情</h3>
+                            </div>
+                            <div class="header-right-actions">
+                                <div class="requirement-confirm-status">
+                                    <div class="status-indicator confirmed">
+                                        <i class="fas fa-check-circle"></i>
+                                        <span>用户已确认</span>
+                                    </div>
+                                </div>
+                                <button class="close-btn" @click="toggleReadonlyRequirement('')">
+                                    <i class="fas fa-times"></i>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="requirement-confirm-content">
+                            <div class="preview-container">
+                                <div class="markdown-preview document-style" v-html="parseMarkdown(readonlyRequirementContent)"></div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- Coordinate Message 显示窗口 -->
+                    <div v-if="showCoordinateMessage" class="requirement-confirm-container readonly">
+                        <div class="requirement-confirm-header">
+                            <div class="requirement-confirm-title">
+                                <h3>Coordinate Message</h3>
+                            </div>
+                            <button class="close-btn" @click="toggleCoordinateMessage('')">
+                                <i class="fas fa-times"></i>
+                            </button>
+                        </div>
+                        <div class="requirement-confirm-content">
+                            <div class="preview-container">
+                                <pre style="background: #f4f4f4; padding: 12px; border-radius: 8px; overflow-x: auto; font-family: monospace; font-size: 13px; white-space: pre-wrap; word-wrap: break-word;">{{ coordinateMessageContent }}</pre>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- 用户手册显示窗口 -->
+                    <div v-if="showManualDetail" class="prd-detail-container" :class="{ 'regenerating': manualRegenerating || showManualVersionSelect }">
+                        <div class="prd-detail-header integrated">
+                            <div class="header-left">
+                                <div class="prd-detail-title">
+                                    <h3>{{ currentPrdDetailMessage.steps[currentPrdDetailMessage.selectedStep] ? currentPrdDetailMessage.steps[currentPrdDetailMessage.selectedStep].name : '用户手册' }}</h3>
+                                </div>
+
+                                <!-- 集成式选项卡：仅在步骤 0 (生成手册) 显示 -->
+                                <div v-if="currentPrdDetailMessage.selectedStep === 0" class="manual-integrated-tabs">
+                                    <div class="manual-tab-link" :class="{ active: manualActiveTab === 'content' }" @click="manualActiveTab = 'content'">
+                                        <i class="fas fa-file-alt"></i> 手册正文
+                                    </div>
+                                    <div class="manual-tab-link" :class="{ active: manualActiveTab === 'images' }" @click="manualActiveTab = 'images'">
+                                        <i class="fas fa-images"></i> 图片要求
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="header-right">
+                                <button class="close-btn" @click="toggleManualDetail(null)" v-if="!manualRegenerating">
+                                    <i class="fas fa-times"></i>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="prd-detail-content-simple" id="detail-container" @scroll="handleContainerScroll">
+                            <div v-if="currentPrdDetailMessage.selectedStep !== undefined && currentPrdDetailMessage.steps[currentPrdDetailMessage.selectedStep]" style="height: 100%; display: flex; flex-direction: column;">
+                                <div v-if="manualRegenerating || showManualVersionSelect" class="version-comparison-container" style="flex: 1; display: flex; overflow: hidden; padding: 0 20px;">
+                                    <div class="version-panel new-version" id="manual-new-scroll" @scroll="handleContainerScroll" style="flex: 1; padding: 20px; border-right: 2px solid #e9ecef; overflow-y: auto; display: flex; flex-direction: column;">
+                                        <h4 style="margin-top: 0; margin-bottom: 15px; color: #495057; text-align: center;">
+                                            <i class="fas fa-magic" style="margin-right: 8px; color: #6366f1;"></i>
+                                            新生成的版本
+                                        </h4>
+                                        <div v-if="!newManualContent" style="text-align: center; padding: 40px 20px;">
+                                            <div class="loading-spinner" style="width: 40px; height: 40px; margin: 0 auto;">
+                                               <div class="spinner-circle"></div>
+                                            </div>
+                                            <p style="margin-top: 15px; color: #6b7280; font-size: 0.9rem;">正在为您生成新版本...</p>
+                                        </div>
+                                        <div v-else class="markdown-preview" style="padding: 10px 0; flex: 1;">
+                                            <div v-html="parseMarkdown(newManualContent)"></div>
+                                            
+                                            <!-- 新版本图片描述 -->
+                                            <div v-if="newImgDescriptions && newImgDescriptions.length > 0" class="image-descriptions-box" style="margin-top: 30px; border-top: 2px solid #6366f1; padding-top: 15px; background: #f5f3ff; padding: 15px; border-radius: 12px;">
+                                                <h5 style="color: #4338ca; font-size: 0.95rem; margin-bottom: 12px; font-weight: 700;">
+                                                    <i class="fas fa-images"></i> 图像说明 (新版本)
+                                                </h5>
+                                                <ul style="list-style: none; padding: 0; margin: 0; font-size: 0.85rem; color: #1e1b4b;">
+                                                    <li v-for="(desc, index) in newImgDescriptions" :key="index" style="margin-bottom: 8px; display: flex; gap: 10px;">
+                                                        <span style="font-weight: 700; color: #6366f1; background: #e0e7ff; padding: 2px 6px; border-radius: 4px; min-width: 60px; text-align: center; display: inline-block;">{IMG_{{index + 1}}}</span>
+                                                        <span style="line-height: 1.4;">{{desc}}</span>
+                                                    </li>
+                                                </ul>
+                                            </div>
+                                            <div v-else-if="manualRegenerating" style="margin-top: 30px; padding: 15px; text-align: center; color: #94a3b8; font-style: italic; font-size: 0.85rem;">
+                                                正在解析图片描述...
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <!-- 原始版本 (展示右侧) -->
+                                    <div class="version-panel original-version" style="flex: 1; padding: 20px; overflow-y: auto; display: flex; flex-direction: column;">
+                                        <h4 style="margin-top: 0; margin-bottom: 15px; color: #495057; text-align: center;">
+                                            <i class="fas fa-history" style="margin-right: 8px; color: #94a3b8;"></i>
+                                            原始版内容
+                                        </h4>
+                                        <div v-if="!manualContent" style="text-align: center; padding: 40px 20px;">
+                                            <p style="color: #6c757d;">加载中...</p>
+                                        </div>
+                                        <div v-else class="markdown-preview" style="padding: 10px 0; flex: 1;">
+                                            <div v-html="parseMarkdown(manualContent)"></div>
+                                            
+                                            <!-- 原始版本图片描述 -->
+                                            <div v-if="originalImgDescriptions && originalImgDescriptions.length > 0" class="image-descriptions-box" style="margin-top: 30px; border-top: 2px solid #e2e8f0; padding-top: 15px; background: #f8fafc; padding: 15px; border-radius: 12px;">
+                                                <h5 style="color: #475569; font-size: 0.95rem; margin-bottom: 12px; font-weight: 700;">
+                                                    <i class="fas fa-history"></i> 图像说明 (原始版)
+                                                </h5>
+                                                <ul style="list-style: none; padding: 0; margin: 0; font-size: 0.85rem; color: #334155;">
+                                                    <li v-for="(desc, index) in originalImgDescriptions" :key="index" style="margin-bottom: 8px; display: flex; gap: 10px;">
+                                                        <span style="font-weight: 700; color: #64748b; background: #f1f5f9; padding: 2px 6px; border-radius: 4px; min-width: 60px; text-align: center; display: inline-block;">{IMG_{{index + 1}}}</span>
+                                                        <span style="line-height: 1.4;">{{desc}}</span>
+                                                    </li>
+                                                </ul>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div v-else class="preview-container" style="flex: 1; overflow-y: auto;">
+                                    <!-- 生成中的等待状态：Plan-and-Solve 子条目显示 -->
+                                    <div v-if="currentPrdDetailMessage.steps[currentPrdDetailMessage.selectedStep].status === 'in-progress' && !currentPrdDetailMessage.steps[currentPrdDetailMessage.selectedStep].content" style="padding: 24px 20px;">
+                                        <div v-if="currentPrdDetailMessage.selectedStep === 1">
+                                            <div class="form-header" style="justify-content: center; margin-bottom: 20px;">
+                                                <i class="fas fa-spinner fa-spin" style="color: #6366f1; font-size: 24px;"></i>
+                                                <h3>正在生成交互式软件原型...</h3>
+                                            </div>
+                                            <!-- 总进度条 -->
+                                            <div style="width: 100%; margin: 0 0 24px 0;">
+                                                <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+                                                    <span style="color: #6c757d; font-size: 0.9rem;">{{ htmlPhaseLabelLive || '正在初始化...' }}</span>
+                                                    <span style="color: #6366f1; font-weight: 600;">{{ htmlGeneratingProgress }}%</span>
+                                                </div>
+                                                <div style="background: #e9ecef; border-radius: 10px; height: 10px; overflow: hidden;">
+                                                    <div :style="{ background: 'linear-gradient(90deg, #6366f1, #a855f7)', height: '100%', transition: 'width 0.3s ease', width: htmlGeneratingProgress + '%' }"></div>
+                                                </div>
+                                            </div>
+                                            <!-- 子条目：a. 规划结构 / b. 模块生成 -->
+                                            <div style="width: 100%; display: flex; flex-direction: column; gap: 12px; min-width: 0; overflow: hidden;">
+                                                <!-- a. 规划 HTML 架构 -->
+                                                <div style="border: 1px solid #e0e7ff; border-radius: 12px; overflow: hidden;">
+                                                    <div style="display: flex; align-items: center; gap: 10px; padding: 12px 16px; background: #eef2ff; cursor: pointer;" @click="showPlanDetail = !showPlanDetail">
+                                                        <span style="background: #6366f1; color: white; border-radius: 50%; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: 700; flex-shrink: 0;">a</span>
+                                                        <span style="flex: 1; font-weight: 600; color: #4338ca; font-size: 0.9rem;">规划 HTML 架构</span>
+                                                        <span v-if="htmlPlanData" style="background: #10b981; color: white; font-size: 0.7rem; padding: 2px 8px; border-radius: 20px;">已完成</span>
+                                                        <span v-else style="color: #818cf8; font-size: 0.8rem;"><i class="fas fa-spinner fa-spin"></i></span>
+                                                        <i :class="showPlanDetail ? 'fas fa-chevron-up' : 'fas fa-chevron-down'" style="color: #6366f1; font-size: 0.8rem;"></i>
+                                                    </div>
+                                                    <div v-if="showPlanDetail && htmlPlanData" style="padding: 14px 16px; background: white; font-size: 0.83rem; color: #374151; line-height: 1.6;">
+                                                        <p style="margin: 0 0 8px; font-weight: 600; color: #4f46e5;">{{ htmlPlanData.title }}</p>
+                                                        <p style="margin: 0 0 4px; color: #6b7280; font-size: 0.78rem;">{{ htmlPlanData.design_system }}</p>
+                                                        <ul style="margin: 8px 0 0; padding-left: 18px;">
+                                                            <li v-for="(step, i) in (htmlPlanData.steps || [])" :key="i" style="margin-bottom: 4px;">{{ step.step }}: {{ step.description }}</li>
+                                                        </ul>
+                                                    </div>
+                                                    <div v-else-if="showPlanDetail" style="padding: 12px 16px; background: white; color: #9ca3af; font-size: 0.82rem;">
+                                                        正在规划架构，请稍候...
+                                                    </div>
+                                                </div>
+                                                <!-- b. 模块化生成 -->
+                                                <div style="border: 1px solid #d1fae5; border-radius: 12px; overflow: hidden;">
+                                                    <div style="display: flex; align-items: center; gap: 10px; padding: 12px 16px; background: #ecfdf5; cursor: pointer;" @click="showStepsDetail = !showStepsDetail">
+                                                        <span style="background: #10b981; color: white; border-radius: 50%; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: 700; flex-shrink: 0;">b</span>
+                                                        <span style="flex: 1; font-weight: 600; color: #065f46; font-size: 0.9rem;">模块化生成</span>
+                                                        <span style="color: #6b7280; font-size: 0.8rem;">{{ htmlStepsCompleted }}/{{ htmlPlanData ? (htmlPlanData.steps || []).length : '?' }}</span>
+                                                        <i :class="showStepsDetail ? 'fas fa-chevron-up' : 'fas fa-chevron-down'" style="color: #10b981; font-size: 0.8rem;"></i>
+                                                    </div>
+                                                    <div v-if="showStepsDetail" style="padding: 10px 16px; background: white; display: flex; flex-direction: column; gap: 8px;">
+                                                        <div v-if="!htmlPlanData" style="color: #9ca3af; font-size: 0.82rem;">等待规划完成...</div>
+                                                        <div v-for="(step, i) in (htmlPlanData ? (htmlPlanData.steps || []) : [])" :key="i"
+                                                            style="display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; font-size: 0.83rem;"
+                                                            :style="{ background: i < htmlStepsCompleted ? '#f0fdf4' : (i === htmlStepsCurrent ? '#f5f3ff' : '#f9fafb') }">
+                                                            <i v-if="i < htmlStepsCompleted" class="fas fa-check-circle" style="color: #10b981;"></i>
+                                                            <i v-else-if="i === htmlStepsCurrent" class="fas fa-spinner fa-spin" style="color: #6366f1;"></i>
+                                                            <i v-else class="fas fa-circle" style="color: #d1d5db; font-size: 0.6rem;"></i>
+                                                            <span :style="{ color: i < htmlStepsCompleted ? '#065f46' : (i === htmlStepsCurrent ? '#4338ca' : '#6b7280'), fontWeight: i === htmlStepsCurrent ? '600' : '400' }">{{ step.step }}</span>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div v-else>
+                                            <div class="loading-spinner" style="width: 40px; height: 40px; margin: 0 auto;">
+                                               <div class="spinner-circle"></div>
+                                            </div>
+                                            <p style="margin-top: 15px; color: #6b7280; font-size: 0.9rem;">正在为您处理，请稍候...</p>
+                                        </div>
+                                    </div>
+
+                                    <!-- 步骤 1: 软件原型 (HTML) -->
+                                    <div v-else-if="currentPrdDetailMessage.selectedStep === 1" style="padding: 0; display: flex; flex-direction: column; height: 100%;">
+                                        <div class="form-content">
+                                            <div class="form-header" style="margin-bottom: 5px;">
+                                                <i class="fas fa-laptop-code" style="color: #6366f1; font-size: 24px;"></i>
+                                                <h3 style="margin: 0; font-size: 1.25rem;">
+                                                    <span v-if="htmlGenerating"><i class="fas fa-spinner fa-spin" style="margin-right:8px; color:#6366f1;"></i>正在生成软件原型项目...</span>
+                                                    <span v-else>软件原型项目已就绪 <i class="fas fa-check-circle" style="color: #10b981; margin-left: 5px;"></i></span>
+                                                </h3>
+                                            </div>
+                                            <!-- 流式生成时的进度条 -->
+                                            <div v-if="htmlGenerating" style="padding: 15px 0 0 0;">
+                                                <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+                                                    <span style="color: #6c757d; font-size: 0.9rem;">{{ htmlPhaseLabelLive || '正在生成互动版原型文件，请稍候...' }}</span>
+                                                    <span style="color: #6366f1; font-weight: 600;">{{ htmlGeneratingProgress }}%</span>
+                                                </div>
+                                                <div style="background: #e9ecef; border-radius: 10px; height: 10px; overflow: hidden; box-shadow: inset 0 1px 2px rgba(0,0,0,0.1); margin-bottom: 20px;">
+                                                    <div :style="{ background: 'linear-gradient(90deg, #6366f1, #a855f7)', height: '100%', transition: 'width 0.3s ease', width: htmlGeneratingProgress + '%' }"></div>
+                                                </div>
+                                            </div>
+                                                
+                                            <!-- 子条目：a. 规划结构 / b. 模块生成 (始终保留) -->
+                                            <div style="max-width: 100%; display: flex; flex-direction: column; gap: 12px; margin-bottom: 15px;">
+                                                <!-- a. 规划 HTML 架构 -->
+                                                <div style="border: 1px solid #e0e7ff; border-radius: 12px; overflow: hidden;">
+                                                        <div style="display: flex; align-items: center; gap: 10px; padding: 12px 16px; background: #eef2ff; cursor: pointer;" @click="showPlanDetail = !showPlanDetail">
+                                                            <span style="background: #6366f1; color: white; border-radius: 50%; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: 700; flex-shrink: 0;">a</span>
+                                                            <span style="flex: 1; font-weight: 600; color: #4338ca; font-size: 0.9rem;">规划 HTML 架构</span>
+                                                            <span v-if="htmlPlanData" style="background: #10b981; color: white; font-size: 0.7rem; padding: 2px 8px; border-radius: 20px;">已完成</span>
+                                                            <span v-else style="color: #818cf8; font-size: 0.8rem;"><i class="fas fa-spinner fa-spin"></i></span>
+                                                            <i :class="showPlanDetail ? 'fas fa-chevron-up' : 'fas fa-chevron-down'" style="color: #6366f1; font-size: 0.8rem;"></i>
+                                                        </div>
+                                                        <div v-if="showPlanDetail && htmlPlanData" style="padding: 14px 16px; background: white; font-size: 0.83rem; color: #374151; line-height: 1.6;">
+                                                            <p style="margin: 0 0 8px; font-weight: 600; color: #4f46e5;">{{ htmlPlanData.title }}</p>
+                                                            <p style="margin: 0 0 4px; color: #6b7280; font-size: 0.78rem;">{{ htmlPlanData.design_system }}</p>
+                                                            <ul style="margin: 8px 0 0; padding-left: 18px;">
+                                                                <li v-for="(step, i) in (htmlPlanData.steps || [])" :key="i" style="margin-bottom: 4px;">{{ step.step }}: {{ step.description }}</li>
+                                                            </ul>
+                                                        </div>
+                                                        <div v-else-if="showPlanDetail" style="padding: 12px 16px; background: white; color: #9ca3af; font-size: 0.82rem;">
+                                                            正在规划架构，请稍候...
+                                                        </div>
+                                                    </div>
+                                                    <!-- b. 模块化生成 -->
+                                                    <div style="border: 1px solid #d1fae5; border-radius: 12px; overflow: hidden;">
+                                                        <div style="display: flex; align-items: center; gap: 10px; padding: 12px 16px; background: #ecfdf5; cursor: pointer;" @click="showStepsDetail = !showStepsDetail">
+                                                            <span style="background: #10b981; color: white; border-radius: 50%; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: 700; flex-shrink: 0;">b</span>
+                                                            <span style="flex: 1; font-weight: 600; color: #065f46; font-size: 0.9rem;">模块化生成</span>
+                                                            <span style="color: #6b7280; font-size: 0.8rem;">{{ htmlStepsCompleted }}/{{ htmlPlanData ? (htmlPlanData.steps || []).length : '?' }}</span>
+                                                            <i :class="showStepsDetail ? 'fas fa-chevron-up' : 'fas fa-chevron-down'" style="color: #10b981; font-size: 0.8rem;"></i>
+                                                        </div>
+                                                        <div v-if="showStepsDetail" style="padding: 10px 16px; background: white; display: flex; flex-direction: column; gap: 8px;">
+                                                            <div v-if="!htmlPlanData" style="color: #9ca3af; font-size: 0.82rem;">等待规划完成...</div>
+                                                            <div v-for="(step, i) in (htmlPlanData ? (htmlPlanData.steps || []) : [])" :key="i"
+                                                                style="display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; font-size: 0.83rem;"
+                                                                :style="{ background: i < htmlStepsCompleted ? '#f0fdf4' : (i === htmlStepsCurrent ? '#f5f3ff' : '#f9fafb') }">
+                                                                <i v-if="i < htmlStepsCompleted" class="fas fa-check-circle" style="color: #10b981;"></i>
+                                                                <i v-else-if="i === htmlStepsCurrent" class="fas fa-spinner fa-spin" style="color: #6366f1;"></i>
+                                                                <i v-else class="fas fa-circle" style="color: #d1d5db; font-size: 0.6rem;"></i>
+                                                                <span :style="{ color: i < htmlStepsCompleted ? '#065f46' : (i === htmlStepsCurrent ? '#4338ca' : '#6b7280'), fontWeight: i === htmlStepsCurrent ? '600' : '400' }">{{ step.step }}</span>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            
+                                            <div v-if="!htmlGenerating" style="background: #eff6ff; padding: 20px; border-radius: 12px; margin-top: 15px; margin-bottom: 20px; border: 1px solid #dbeafe;">
+                                                <h4 style="color: #1e40af; margin: 0 0 10px 0; display: flex; align-items: center; gap: 8px;">
+                                                    <i class="fas fa-rocket"></i> 交互式截图工作台
+                                                </h4>
+                                                <p style="color: #3b82f6; font-size: 0.9rem; margin-bottom: 20px; line-height: 1.5;">系统已为您生成了高保真的软件交互原型。请点击下方按钮启动原型，按照说明书定义的业务流程进行操作并完成截图（您可以直接在原型中使用内置截图工具）。</p>
+                                                <a :href="'/api/html/' + htmlFileId" target="_blank"
+                                                    style="display: inline-flex; align-items: center; gap: 10px; background: #2563eb; color: white; padding: 12px 28px; border-radius: 8px; text-decoration: none; font-weight: 600; transition: all 0.2s ease; box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);"
+                                                    onmouseover="this.style.background='#1d4ed8'; this.style.transform='translateY(-1px)';"
+                                                    onmouseout="this.style.background='#2563eb'; this.style.transform='translateY(0)';"
+                                                >
+                                                    <i class="fas fa-external-link-alt"></i>
+                                                    开启原型并开始截图
+                                                </a>
+                                            </div>
+                                            <!-- 保留数据，但前端隐藏代码块预览以美化界面 -->
+                                            <div v-if="false" class="html-preview-container"
+                                                style="border: 1px solid #e5e7eb; border-radius: 12px; padding: 15px; background: #1e1e1e; max-height: 400px; overflow-y: auto; margin-bottom: 20px; box-shadow: inset 0 2px 8px rgba(0,0,0,0.4); color: #d4d4d4; font-family: 'Consolas', monospace; font-size: 13px; line-height: 1.5; white-space: pre-wrap;">
+                                                <div v-text="staticHtml"></div>
+                                            </div>
+                                            <div style="display: flex; justify-content: center; padding-top: 10px; border-top: 1px solid #f3f4f6;">
+                                                <button v-if="!htmlGenerating" class="form-btn primary" @click="currentPrdDetailMessage.selectedStep = 2" style="padding: 12px 40px; border-radius: 10px;">
+                                                    <i class="fas fa-arrow-right" style="margin-right: 8px;"></i>
+                                                    截图已保存，进入上传步骤
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <!-- 步骤 2: 图片上传 -->
+                                    <div v-else-if="currentPrdDetailMessage.selectedStep === 2" style="padding: 0; display: flex; flex-direction: column; height: 100%;">
+                                        <div class="form-content">
+                                            <div class="form-header" style="margin-bottom: 15px;">
+                                                <i class="fas fa-camera-retro" style="color: #10b981; font-size: 24px;"></i>
+                                                <h3 style="margin: 0; font-size: 1.25rem;">上传配套截图</h3>
+                                            </div>
+                                            <div style="background: #ecfdf5; padding: 15px; border-radius: 12px; margin-bottom: 20px; border: 1px solid #d1fae5;">
+                                                <p style="margin: 0; font-size: 0.9rem; color: #065f46; line-height: 1.4;">
+                                                    <i class="fas fa-info-circle"></i>
+                                                    本次说明书共需上传 <strong>{{ imageMaskCount }}</strong> 张截图。请将图片依次上传到对应插槽。
+                                                </p>
+                                            </div>
+
+                                            <div style="display: flex; flex-direction: column; gap: 15px; margin-bottom: 25px;">
+                                                <div v-for="i in imageMaskCount" :key="i" class="image-upload-item"
+                                                    style="border: 1px solid #e5e7eb; padding: 18px; border-radius: 12px; background: #f9fafb;">
+                                                    <div style="margin-bottom: 12px; border-bottom: 1px solid #e5e7eb; padding-bottom: 10px; display: flex; justify-content: space-between; align-items: center;">
+                                                        <span style="font-weight: 700; color: #374151;">插槽 {{ i }}: <span style="font-weight: 400; color: #6b7280; font-size: 0.8rem;">{IMG_{{i}}}</span></span>
+                                                        <div v-if="manualImages[i]" style="color: #10b981; font-size: 1.1rem;">
+                                                            <i class="fas fa-check-circle"></i>
+                                                        </div>
+                                                    </div>
+                                                    <div style="margin-bottom: 15px; font-size: 0.9rem; color: #4b5563; background: #fff; padding: 10px; border-radius: 8px; border-left: 4px solid #10b981; box-shadow: 0 1px 2px rgba(0,0,0,0.05);">
+                                                        <strong>截图指令：</strong>{{ imgDescriptions[i-1] || '等待描述...' }}
+                                                    </div>
+                                                    <div class="image-upload-controls" style="display: flex; align-items: center; gap: 15px;">
+                                                        <div style="flex: 1; position: relative;">
+                                                            <input type="file" @change="(e) => handleManualImageSelect(e, i)"
+                                                                :disabled="isManualSubmitting" style="width: 100%; font-size: 0.85rem;" />
+                                                            <div v-if="manualImages[i]" style="font-size: 0.75rem; color: #059669; margin-top: 4px; font-weight: 600;">
+                                                                <i class="fas fa-file-image"></i> {{ getFileName(manualImages[i]) }}
+                                                            </div>
+                                                        </div>
+                                                        <div v-if="manualImages[i]" class="image-preview-mini" 
+                                                            style="width: 80px; height: 50px; border: 1px solid #e5e7eb; border-radius: 8px; overflow: hidden; background: #fff; box-shadow: 0 2px 4px rgba(0,0,0,0.05); cursor: pointer;"
+                                                            @click="window.open(getImagePreview(manualImages[i]), '_blank')">
+                                                            <img :src="getImagePreview(manualImages[i])" style="width: 100%; height: 100%; object-fit: cover;" />
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <div class="form-actions" style="justify-content: center; margin-top: 30px; padding-bottom: 20px;">
+                                                <button class="form-btn primary highlight" @click="submitManualImages"
+                                                    :disabled="isManualSubmitting || Object.keys(manualImages).length < imageMaskCount"
+                                                    style="padding: 14px 60px; border-radius: 12px; font-size: 1.1rem;">
+                                                    <i class="fas fa-wand-magic-sparkles"></i>
+                                                    提交截图并合成手册
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <!-- 通用 Markdown 预览 (步骤 0, 3) -->
+                                    <div v-else-if="currentPrdDetailMessage.steps[currentPrdDetailMessage.selectedStep] && currentPrdDetailMessage.steps[currentPrdDetailMessage.selectedStep].content" class="markdown-preview" style="padding: 0; display: flex; flex-direction: column; height: 100%;">
+                                        <!-- Step 3 Final Actions -->
+                                        <div v-if="currentPrdDetailMessage.selectedStep === 3" style="margin: 20px; margin-bottom: 5px; display: flex; gap: 12px; background: #f0f9ff; padding: 20px; border-radius: 12px; border: 1px solid #bae6fd; align-items: center;">
+                                            <div style="flex: 1;">
+                                                <h4 style="margin: 0 0 5px 0; color: #0369a1; font-size: 1.1rem; display: flex; align-items: center; gap: 8px;">
+                                                    <i class="fas fa-check-circle" style="color: #0ea5e9;"></i>
+                                                    正式版本已生成
+                                                </h4>
+                                                <p style="margin: 0; color: #0c4a6e; font-size: 0.88rem;">图片已成功嵌入，您可以查看在线精美网页版或直接下载 PDF 文件。</p>
+                                            </div>
+                                            <div style="display: flex; gap: 10px;">
+                                                <a :href="currentPrdDetailMessage.steps[3].file_url" target="_blank" 
+                                                   style="display: inline-flex; align-items: center; gap: 8px; background: white; color: #0369a1; padding: 10px 18px; border-radius: 8px; text-decoration: none; font-weight: 600; border: 1px solid #0369a1; font-size: 0.9rem; transition: all 0.2s;">
+                                                    <i class="fas fa-eye"></i> 在线预览
+                                                </a>
+                                                <a :href="currentPrdDetailMessage.steps[3].file_url.replace('/download/', '/pdf/')" target="_blank"
+                                                   style="display: inline-flex; align-items: center; gap: 8px; background: #0369a1; color: white; padding: 10px 18px; border-radius: 8px; text-decoration: none; font-weight: 600; border: 1px solid #0369a1; font-size: 0.9rem; transition: all 0.2s;">
+                                                    <i class="fas fa-file-pdf"></i> 下载 PDF
+                                                </a>
+                                            </div>
+                                        </div>
+
+                                        <!-- 选项卡已移至顶栏 -->
+
+                                        <div style="flex: 1; display: flex; overflow: hidden;">
+                                            <div v-show="manualActiveTab === 'content' || currentPrdDetailMessage.selectedStep === 3" style="flex: 1; padding: 20px; overflow-y: auto;">
+                                                <!-- 步骤3（完整手册）优先用 steps[3].content，其他步骤用 manualContent 备用 -->
+                                                <div class="document-style" v-if="manualViewMode === 'preview'" 
+                                                    v-html="parseMarkdown(
+                                                        currentPrdDetailMessage.selectedStep === 3
+                                                            ? (currentPrdDetailMessage.steps[3].content || manualContent)
+                                                            : (manualContent || currentPrdDetailMessage.steps[currentPrdDetailMessage.selectedStep].content)
+                                                    )"></div>
+                                                <div class="raw-editor-container" v-else-if="manualViewMode === 'edit'" style="height: 100%;">
+                                                    <textarea 
+                                                        v-model="manualContent"
+                                                        class="markdown-raw-textarea" 
+                                                        style="background: #f8fafc; border: 1px solid #e2e8f0; padding: 25px; font-weight: 450; border-radius: 12px; margin: 0; width: 100%; height: 100%; box-sizing: border-box;"
+                                                        placeholder="在此修改说明书或输入修改意见..."
+                                                        spellcheck="false">
+                                                    </textarea>
+                                                </div>
+                                            </div>
+                                            
+                                            <!-- 分栏展示图片描述 (仅在步骤 0 显示) -->
+                                            <div v-show="manualActiveTab === 'images' && currentPrdDetailMessage.selectedStep === 0" style="flex: 1; padding: 20px; overflow-y: auto; background: #f8fafc;">
+                                                <div v-if="imgDescriptions && imgDescriptions.length > 0" class="image-descriptions-box">
+                                                    <h5 style="color: #334155; font-size: 1.1rem; margin-bottom: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px;">
+                                                        <i class="fas fa-palette" style="color: #6366f1;"></i> 
+                                                        手册配套图像需求说明
+                                                    </h5>
+                                                    <div style="display: flex; flex-direction: column; gap: 15px;">
+                                                        <div v-for="(desc, index) in imgDescriptions" :key="index" 
+                                                            style="background: white; padding: 15px; border-radius: 12px; border: 1px solid #e2e8f0; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 2px 4px rgba(0,0,0,0.02);">
+                                                            <div style="display: flex; align-items: center; justify-content: space-between;">
+                                                                <span style="font-weight: 800; color: #10b981; background: #ecfdf5; padding: 4px 10px; border-radius: 6px; font-size: 0.75rem; letter-spacing: 0.05em;">
+                                                                    SLOT #{{index + 1}}
+                                                                </span>
+                                                                <i class="fas fa-image" style="color: #d1d5db; font-size: 0.8rem;"></i>
+                                                            </div>
+                                                            <div style="font-size: 0.9rem; color: #334155; line-height: 1.6; font-weight: 500;">
+                                                                {{desc}}
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <div v-else style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; color: #94a3b8;">
+                                                    <i class="fas fa-image" style="font-size: 2rem; margin-bottom: 10px; opacity: 0.5;"></i>
+                                                    <p>暂无配套图片说明数据</p>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    
+                                    
+                                    <!-- 空状态 -->
+                                    <div v-else class="prd-detail-empty">
+                                        <i class="fas fa-file-alt"></i>
+                                        <p>暂无内容</p>
+                                    </div>
+                                </div>
+                                
+                                <!-- 用户手册审核按钮区域 - 只在步骤0（生成手册）完成时显示 -->
+                                <div v-if="currentPrdDetailMessage.selectedStep === 0 && currentPrdDetailMessage.steps[0].status === 'completed' && !manualRegenerating && !showManualVersionSelect" class="form-actions" style="padding: 15px; border-top: 1px solid #e9ecef; margin: 0;">
+                                    <template v-if="!showManualEdit">
+                                        <button class="form-btn secondary" @click="showManualEdit = true; manualEditMode = 'feedback';" :disabled="isManualSubmitting">
+                                            <i class="fas fa-comment-dots"></i>
+                                            修改意见
+                                        </button>
+                                        <button class="form-btn secondary" @click="showManualEdit = true; manualEditMode = 'direct'; manualViewMode = 'edit';" :disabled="isManualSubmitting">
+                                            <i class="fas fa-edit"></i>
+                                            直接修改
+                                        </button>
+                                        <button class="form-btn primary" @click="submitManualFeedback('APPROVE')" :disabled="isManualSubmitting">
+                                            <i class="fas fa-check"></i>
+                                            确认通过
+                                        </button>
+                                    </template>
+                                </div>
+                                
+                                <!-- 版本选择区域 -->
+                                <div v-if="showManualVersionSelect" class="version-select-container" style="padding: 15px; border-top: 1px solid #e9ecef; margin: 0;">
+                                    <h4 style="margin-top: 0; margin-bottom: 15px; color: #495057;">
+                                        <i class="fas fa-code-branch" style="margin-right: 8px;"></i>
+                                        请选择您满意的版本
+                                    </h4>
+                                    <div style="display: flex; gap: 20px; margin-bottom: 15px; background: #f8f9fa; padding: 15px; border-radius: 12px; border: 1px solid #e9ecef;">
+                                        <div style="flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer;" @click="selectedManualVersion = 'new'">
+                                            <input type="radio" id="version-new" v-model="selectedManualVersion" value="new" style="cursor: pointer;">
+                                            <label for="version-new" style="font-weight: 600; cursor: pointer; color: #1f2937;">使用新生成的版本 (左侧)</label>
+                                        </div>
+                                        <div style="flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer;" @click="selectedManualVersion = 'original'">
+                                            <input type="radio" id="version-original" v-model="selectedManualVersion" value="original" style="cursor: pointer;">
+                                            <label for="version-original" style="font-weight: 600; cursor: pointer; color: #1f2937;">保留原有的版本 (右侧)</label>
+                                        </div>
+                                    </div>
+                                    <div class="form-actions" style="justify-content: center; display: flex; gap: 12px; padding: 10px 0;">
+                                        <button class="form-btn primary" @click="confirmManualVersion">
+                                            <i class="fas fa-check"></i>
+                                            确认选择
+                                        </button>
+                                    </div>
+                                </div>
+                                
+                                <!-- 直接编辑模式的按钮 -->
+                                <div v-if="showManualEdit && manualEditMode === 'direct'" class="form-actions"
+                                    style="padding: 15px; border-top: 1px solid #e9ecef; margin: 0;">
+                                    <button class="form-btn primary" @click="submitManualFeedback('APPROVE')"
+                                        :disabled="isManualSubmitting">
+                                        <i class="fas fa-check"></i>
+                                        确认通过
+                                    </button>
+                                    <button class="form-btn secondary" @click="cancelManualEdit"
+                                        :disabled="isManualSubmitting">
+                                        <i class="fas fa-times"></i>
+                                        取消
+                                    </button>
+                                </div>
+                                
+                                <!-- 修改意见模式的区域 -->
+                                <div v-if="showManualEdit && manualEditMode === 'feedback'" class="form-actions"
+                                    style="padding: 15px; border-top: 1px solid #e9ecef; margin: 0; flex-direction: column; align-items: stretch;">
+                                    <h4 style="margin: 0 0 15px 0; color: #495057;">
+                                        <i class="fas fa-edit" style="margin-right: 8px;"></i>
+                                        请输入您的修改意见
+                                    </h4>
+                                    <textarea v-model="manualFeedback" placeholder="请详细描述您希望修改的内容..."
+                                        style="width: 100%; padding: 12px; border: 1px solid #dee2e6; border-radius: 8px; min-height: 100px; margin-bottom: 15px; font-size: 14px;"></textarea>
+                                    <div style="display: flex; gap: 10px;">
+                                        <button class="form-btn primary" @click="submitManualFeedback('REJECT')"
+                                            :disabled="!manualFeedback.trim() || isManualSubmitting" style="flex: 1;">
+                                            <i class="fas fa-paper-plane"></i>
+                                            确认修改
+                                        </button>
+                                        <button class="form-btn secondary" @click="cancelManualEdit"
+                                            :disabled="isManualSubmitting" style="flex: 1;">
+                                            <i class="fas fa-times"></i>
+                                            取消
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                </div>
+                
+                <div class="input-container">
+                    <div class="input-wrapper">
+                        <textarea id="message-input" v-model="inputText" @keypress="handleKeyPress" placeholder="输入您的软件需求或问题..."
+                            rows="1"></textarea>
+                        <div class="input-right">
+                            <select v-model="selectedModel" class="model-selector-bottom">
+                                <option value="deepseek-chat">DeepSeek Chat</option>
+                                <option value="deepseek-reasoner">DeepSeek Reasoner</option>
+                                <option value="glm-4.6">GLM-4.6</option>
+                                <option value="glm-4.5-air">GLM-4.5-Air</option>
+                            </select>
+                            <button id="send-button" @click="sendMessage" :disabled="isLoading || !inputText.trim()">
+                                <i v-if="isLoading" class="fas fa-spinner fa-spin"></i>
+                                <i v-else class="fas fa-paper-plane"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                             <!-- 手册核对区域已移动至根节点 -->
+
+        <div v-if="htmlRegenerating" class="global-progress">
+            <div class="progress-info">
+                <i class="fas fa-spinner fa-spin"></i>
+                <span>正在生成说明书预览网页，请稍候...</span>
+            </div>
+            <div class="progress-bar-container">
+                <div class="progress-bar-fill"></div>
+            </div>
+        </div>
+        </div>
+    </div>
+
+    <script src="/static/js/app.js?v=6"></script>
+</body>
+
+</html>

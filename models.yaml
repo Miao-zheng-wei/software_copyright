@@ -5,9 +5,10 @@
 # Model aliases for different use cases
 aliases:
   # 轻量快速模型，适合对 latency/成本 敏感的场景
-  fast: deepseek-chat
-
+  fast: GLM-4.7
   think: deepseek-reasoner
+  reasoning: deepseek-reasoner
+
 
 # Provider configurations for langchain-dev-utils registration
 providers:
@@ -33,9 +34,9 @@ providers:
 
 # Individual model configurations
 models:
-  glm-4.6:
+  GLM-4.7:
     provider_name: zhipu
-    model: glm-4.6
+    model: GLM-4.7
     max_tokens: 8192
 
   glm-4.5-air:
@@ -48,7 +49,12 @@ models:
     model: deepseek-chat
     max_tokens: 8192
 
-  deepseek-reasoner:
+  DeepSeek-V3.2-Fast:
+    provider_name: openai
+    model: DeepSeek-V3.2-Fast
+    max_tokens: 128000
+
+  reasoning:
     provider_name: openai
     model: deepseek-reasoner
     max_tokens: 8192

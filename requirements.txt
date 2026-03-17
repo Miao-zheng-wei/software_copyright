@@ -1,0 +1,39 @@
+# Web Framework
+fastapi>=0.104.0
+uvicorn>=0.24.0
+pydantic>=2.0.0
+pydantic-settings>=2.0.0
+
+# LangChain & LangGraph
+langchain>=0.1.0
+langchain-core>=0.1.0
+langgraph>=0.0.20
+langchain-dev-utils>=0.1.0
+
+# LLM
+openai>=1.0.0
+
+# Document Processing
+python-docx>=1.1.0
+PyYAML>=6.0
+Jinja2>=3.1.0
+
+# Markdown Conversion
+markdown>=3.10
+pymdown-extensions>=10.0
+pygments>=2.16.0
+Pillow>=10.0.0
+
+# PDF Conversion (Playwright-based)
+playwright>=1.40.0
+
+# DOCX Conversion
+pypandoc-binary>=1.13
+
+# Utilities
+colorama>=0.4.6
+python-multipart>=0.0.6
+
+# Testing
+pytest>=7.4.0
+pytest-asyncio>=0.21.0

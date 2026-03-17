@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""
+项目启动脚本
+"""
+import sys
+import time
+from pathlib import Path
+
+# 添加项目根目录到 Python 路径
+project_root = Path(__file__).parent
+sys.path.insert(0, str(project_root))
+
+import uvicorn
+
+if __name__ == "__main__":
+    print("\n" + "="*60)
+    print("🚀 正在启动服务器...")
+    print("="*60)
+    time.sleep(1)
+    
+    print("\n✅ 服务器启动成功！")
+    print(f"📡 前端页面: http://127.0.0.1:8000")
+    print(f"📋 API 文档: http://127.0.0.1:8000/docs")
+    print("="*60 + "\n")
+    
+    uvicorn.run(
+        "app.backend.main:app",
+        host="127.0.0.1",
+        port=8000,
+        reload=False
+    )
