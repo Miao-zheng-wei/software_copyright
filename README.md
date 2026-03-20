@@ -24,7 +24,9 @@
 
 <div align="center">
 
-[https://github.com/kaibairen/software-copyright/blob/main/readme_video/show_video.mp4]
+<video src="https://github.com/kaibairen/software-copyright/raw/main/readme_video/show_video.mp4" controls="controls" width="100%" style="max-width: 800px;">
+  您的浏览器不支持视频播放
+</video>
 
 > 完整演示视频展示了从需求输入到材料生成的全流程操作
 
