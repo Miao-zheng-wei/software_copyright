@@ -111,7 +111,7 @@ class PlaywrightMdPdfConverter:
         override_css = f"""
         {pygment_css}
         .codehilite {{ background: #f6f8fa; border: 1px solid #e1e4e8; border-radius: 6px; padding: 12px; margin: 1em 0; overflow-x: auto; }}
-        .codehilite pre {{ margin: 0; font-family: 'Consolas', 'Monaco', monospace; font-size: 12px; }}
+        .codehilite pre {{ margin: 0; font-family: 'Times New Roman', serif; font-size: 10px; font-weight: normal; line-height: 1.2; }}
         .mermaid {{
             text-align: center;
             margin: 1em 0;
@@ -128,7 +128,9 @@ class PlaywrightMdPdfConverter:
             margin: 1em auto;
             page-break-inside: avoid;
         }}
-        .markdown-body {{ margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif; font-size: 12px; line-height: 1.5; }}
+        .markdown-body {{ margin: 0; padding: 0; font-family: 'Times New Roman', serif; font-size: 12px; line-height: 1.2; font-weight: normal; }}
+        pre {{ font-family: 'Times New Roman', serif; font-weight: normal; }}
+        code {{ font-family: 'Times New Roman', serif; font-weight: normal; }}
         """
         return user_css + "\n" + override_css
 
@@ -402,7 +404,126 @@ class PlaywrightMdPdfConverter:
         except (OSError, UnicodeDecodeError) as e:
             raise RuntimeError(f"Failed to read input file: {e}") from e
 
-        return await self.convert_to_pdf_async(md_text, output_file)
+        # 判断是否为代码手册文件
+        is_code_manual = "code_manual" in str(input_file).lower()
+        
+        if is_code_manual:
+            # 代码手册：使用纯文本格式，按文件分割，每页50行
+            return await self._convert_code_manual_to_pdf_async(md_text, output_file)
+        else:
+            # 其他文档：使用Markdown解析
+            return await self.convert_to_pdf_async(md_text, output_file)
+    
+    async def _convert_code_manual_to_pdf_async(self, md_text: str, output_file: str = None) -> str:
+        """将代码手册转换为PDF，每页50行代码，保持原始格式，无header，50行占满一页"""
+        if not output_file:
+            output_file = str(self.output_folder / f"{uuid.uuid4()}.pdf")
+        
+        # 按文件分割
+        file_blocks = md_text.split("// File: ")
+        all_pages_html = []
+        
+        for block in file_blocks:
+            if not block.strip():
+                continue
+            
+            lines = block.split("\n")
+            file_name = lines[0].strip() if lines else "Unknown"
+            file_content = "\n".join(lines[1:])
+            
+            # HTML 转义
+            file_content_escaped = (file_content
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace('"', "&quot;")
+                .replace("'", "&#039;"))
+            
+            # 按50行分割成多页
+            content_lines = file_content_escaped.split("\n")
+            line_count = len(content_lines)
+            pages_needed = (line_count + 49) // 50  # 向上取整
+            
+            for page_idx in range(pages_needed):
+                start_line = page_idx * 50
+                end_line = min(start_line + 50, line_count)
+                page_lines = content_lines[start_line:end_line]
+                
+                # 填充空行到50行，保持页面高度一致
+                while len(page_lines) < 50:
+                    page_lines.append("")
+                
+                page_content = "\n".join(page_lines)
+                
+                # 每页50行，无header，行高计算使50行正好占满A4页面
+                # A4高度约297mm，减去边距后约267mm，50行，每行约5.34mm
+                page_html = f"""<div class="page"><pre><code>{page_content}</code></pre></div>"""
+                all_pages_html.append(page_html)
+        
+        # 组装完整HTML - 简洁样式，50行正好占满一页
+        full_html = f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>源代码手册</title>
+    <style>
+        @page {{
+            size: A4;
+            margin: 10mm 8mm;
+        }}
+        body {{
+            margin: 0;
+            padding: 0;
+            font-family: 'Courier New', 'Monaco', 'Menlo', monospace;
+        }}
+        .page {{
+            page-break-after: always;
+            height: 277mm; /* A4高度297mm - 上下边距20mm */
+            box-sizing: border-box;
+            padding: 0;
+        }}
+        .page:last-child {{
+            page-break-after: auto;
+        }}
+        pre {{
+            margin: 0;
+            padding: 0;
+            white-space: pre;
+            word-wrap: normal;
+            tab-size: 4;
+            font-family: 'Courier New', 'Monaco', 'Menlo', monospace;
+            font-size: 9pt; /* 字号 */
+            line-height: 5.54mm; /* 277mm / 50行 = 5.54mm每行 */
+        }}
+        code {{
+            font-family: 'Courier New', 'Monaco', 'Menlo', monospace;
+            font-size: 9pt;
+        }}
+    </style>
+</head>
+<body>
+{''.join(all_pages_html)}
+</body>
+</html>"""
+        
+        # 保存HTML用于调试
+        html_path = Path(output_file).with_suffix(".html")
+        html_path.write_text(full_html, encoding="utf-8")
+        
+        # 使用Playwright生成PDF
+        browser = await _get_browser()
+        page = await browser.new_page()
+        await page.set_content(full_html)
+        await page.pdf(
+            path=output_file,
+            format="A4",
+            print_background=True,
+            margin={"top": "10mm", "bottom": "10mm", "left": "8mm", "right": "8mm"},
+        )
+        await page.close()
+        
+        logger.info("Successfully converted code manual to PDF: %s", output_file)
+        return output_file
 
     def convert_to_pdf(self, text: str, output_file: str = None) -> str:
         with concurrent.futures.ThreadPoolExecutor() as pool:

@@ -86,6 +86,16 @@ const app = createApp({
         const htmlGeneratingProgress = ref(0);
         const htmlGenerating = ref(false);
         const htmlGenerateComplete = ref(false);
+        const codeGenProgress = ref(0);
+        const codeGenPhaseLabel = ref("");
+        const codeGenFileStatus = ref({ frontend: {}, backend: {} }); // 新增：追踪每个文件的状态
+        const codeManualResult = ref(null); // 新增：存储提取后的代码与摘要
+        const archiveResult = ref(null); // 存储最终归档结果
+        const applicationFormData = ref(null); // Step 5 Data
+        const applicationFormMd = ref(''); // Step 5 Streaming Markdown
+        const codeExtractionFrontendProgress = ref(0);
+        const codeExtractionBackendProgress = ref(0);
+        const codeExtractionMergeProgress = ref(0);
 
         // 使用说明书图片上传相关
         const showImageUpload = ref(false);
@@ -112,6 +122,12 @@ const app = createApp({
         const htmlPhaseLabelLive = ref('');   // 当前阶段标签（来自 phase_label 字段）
         const showPlanDetail = ref(false);    // 是否展开规划详情面板
         const showStepsDetail = ref(true);    // 是否展开模块生成面板
+        const currentCodeGeneratingMessage = ref(null); // 代码生成进度消息对象
+        const currentApplicationFormMessage = ref(null); // 申请表生成进度消息对象
+        const showCodePlanDetail = ref(false); // 控制代码规划侧边栏显示
+        const codePlanData = ref(null); // 存储代码规划数据（树结构 + 列表）
+        const codeGenPlanData = ref(null); // 代码生成/提取阶段的规划进度数据
+        const selectedCodePlanTab = ref(0); // 代码规划侧边栏当前选中的 Tab (0: 目录树, 1: 模块详情)
 
         // 后端交互状态
         const isSubmitting = ref(false);
@@ -195,6 +211,48 @@ const app = createApp({
             }
             return simpleParse(text);
         };
+        
+        const displayCodeManual = (code) => {
+            if (!code || typeof code !== 'string') {
+                return '';
+            }
+            
+            // 按文件分割代码内容
+            const fileBlocks = code.split(/(?=\/\/ File: )/);
+            let html = '';
+            
+            fileBlocks.forEach(block => {
+                if (!block.trim()) return;
+                
+                // 提取文件名
+                const fileMatch = block.match(/^\/\/ File: (.+)$/m);
+                const fileName = fileMatch ? fileMatch[1].trim() : 'Unknown';
+                
+                // 提取文件内容（去掉 // File: 行）
+                let fileContent = block.replace(/^\/\/ File: .+\n?/m, '').trim();
+                
+                // HTML 转义
+                fileContent = fileContent
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;')
+                    .replace(/'/g, '&#039;');
+                
+                // 生成文件块 HTML
+                html += `
+                    <div style="margin-bottom: 30px; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
+                        <div style="background: #1e293b; color: #e2e8f0; padding: 12px 20px; font-family: 'Courier New', monospace; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 10px;">
+                            <i class="fas fa-file-code" style="color: #38bdf8;"></i>
+                            ${fileName}
+                        </div>
+                        <pre style="background: #f8fafc; padding: 20px; margin: 0; overflow-x: auto; font-family: 'Courier New', monospace; font-size: 13px; line-height: 1.6;"><code>${fileContent}</code></pre>
+                    </div>
+                `;
+            });
+            
+            return html || `<pre style="background: #f8fafc; padding: 20px; border-radius: 8px; overflow-x: auto; font-family: 'Courier New', monospace; font-size: 14px; line-height: 1.5;"><code>${code.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;')}</code></pre>`;
+        };
 
 
         const addMessage = (role, content, isStreaming = false, toolName = '') => {
@@ -222,6 +280,41 @@ const app = createApp({
                 message.displayContent = parseMarkdown(content);
             }
             return id;
+        };
+
+        const generateApplicationForm = async (oldMsg) => {
+            isSubmitting.value = true;
+            isLoading.value = true;
+            applicationFormMd.value = ''; // 重置流式内容
+            applicationFormData.value = null;
+
+            // 1. 创建新气泡
+            const newMsgId = addMessage('assistant', '正在为您智能合成软著申报申请表...');
+            const newMsg = messages.value.find(m => m.id === newMsgId);
+            if (newMsg) {
+                newMsg.selectedStep = 0;
+                newMsg.steps = [
+                    { name: '生成申请表信息', status: 'in-progress', icon: 'fa-table', content: '' },
+                    { name: '完整申请表', status: 'pending', icon: 'fa-file-signature', content: '' }
+                ];
+                newMsg.toolName = '申请表生成';
+                currentApplicationFormMessage.value = newMsg;
+            }
+
+            try {
+                // 2. 调用后端
+                const response = await fetch('/api/prd/feedback', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'ACCEPT', content: '' })
+                });
+                console.log('Application form generation triggered');
+            } catch (error) {
+                console.error('Failed to trigger application form generation:', error);
+                if (newMsg) newMsg.content = '申请表合成失败，请重试。';
+            } finally {
+                isSubmitting.value = false;
+            }
         };
 
         // 流式消息处理函数
@@ -389,22 +482,9 @@ const app = createApp({
                                     if (msgIndex !== -1) {
                                         const oldMsg = messages.value[msgIndex];
                                         // 如果有toolName，保持工具调用界面，只设置isStreaming为false
-                                        if (oldMsg.toolName) {
-                                            messages.value.splice(msgIndex, 1, {
-                                                ...oldMsg,
-                                                isStreaming: false,
-                                                // 保持toolName和内容不变
-                                                toolName: oldMsg.toolName,
-                                                content: oldMsg.content,
-                                                displayContent: oldMsg.displayContent
-                                            });
-                                        } else {
-                                            // 没有toolName时，正常处理
-                                            messages.value.splice(msgIndex, 1, {
-                                                ...oldMsg,
-                                                isStreaming: false,
-                                                displayContent: parseMarkdown(oldMsg.content)
-                                            });
+                                        oldMsg.isStreaming = false;
+                                        if (!oldMsg.toolName) {
+                                            oldMsg.displayContent = parseMarkdown(oldMsg.content);
                                         }
                                     }
 
@@ -441,6 +521,79 @@ const app = createApp({
                                     // 需求确认窗口已经在tool_call事件中显示
                                     console.log('需求确认内容生成完成，已显示为可编辑形式');
                                 }
+                            } else if (data.event === 'html_stream_chunk') {
+                                // 规划进度由 phase_label 和 progress 决定
+                                const chunkData = data.data;
+                                const phase = chunkData.phase || '';
+                                
+                                console.log('【调试】收到 html_stream_chunk 事件:', chunkData);
+                                
+                                if (chunkData.progress !== undefined) {
+                                    htmlGeneratingProgress.value = chunkData.progress;
+                                }
+                                if (chunkData.phase_label) {
+                                    htmlPhaseLabelLive.value = chunkData.phase_label;
+                                }
+                                
+                                // 处理代码生成和申请表生成的阶段事件
+                                // 处理申请表生成开始事件
+                                if (phase === 'form_generation_started') {
+                                    console.log('【调试】收到 form_generation_started 事件，创建申请表气泡');
+                                    // 创建申请表气泡
+                                    const newMsgId = addMessage('assistant', '正在为您智能合成软著申报申请表...');
+                                    console.log('【调试】申请表气泡已创建，消息ID:', newMsgId);
+                                    const newMsg = messages.value.find(m => m.id === newMsgId);
+                                    if (newMsg) {
+                                        newMsg.selectedStep = 0;
+                                        newMsg.steps = [
+                                            { name: '生成申请表信息', status: 'in-progress', icon: 'fa-table', content: '' },
+                                            { name: '完整申请表', status: 'pending', icon: 'fa-file-signature', content: '' }
+                                        ];
+                                        newMsg.toolName = '申请表生成';
+                                        currentApplicationFormMessage.value = newMsg;
+                                        console.log('【调试】申请表消息对象已设置:', newMsg);
+                                    } else {
+                                        console.error('【调试】未找到新创建的消息对象');
+                                    }
+                                }
+                                
+                                // 处理申请表生成完成事件
+                                if (phase === 'form_generation_done') {
+                                    console.log('收到 form_generation_done 事件');
+                                    if (currentApplicationFormMessage.value) {
+                                        const msg = currentApplicationFormMessage.value;
+                                        if (msg.steps) {
+                                            msg.steps[0].status = 'completed';
+                                            msg.steps[1].status = 'in-progress';
+                                            msg.selectedStep = 1;
+                                        }
+                                    }
+                                }
+                                
+                                // 处理申请表生成最终完成事件
+                                if (phase === 'form_generation_final') {
+                                    console.log('收到 form_generation_final 事件');
+                                    if (currentApplicationFormMessage.value) {
+                                        const msg = currentApplicationFormMessage.value;
+                                        if (msg.steps) {
+                                            msg.steps[0].status = 'completed';
+                                            msg.steps[1].status = 'completed';
+                                            msg.selectedStep = 1;
+                                            msg.content = '软著申请的全部材料已经生成完成，请按需下载。';
+                                        }
+                                    }
+                                    
+                                    // 创建任务完成提示气泡
+                                    addMessage('assistant', '恭喜！软件著作权申请材料已经全部生成完成，包括：\n\n1. 软件需求规格说明书（PRD）\n2. 用户手册（带系统截图）\n3. 代码手册（核心代码提取）\n4. 软件著作权登记申请表\n\n您可以根据需要下载这些材料，用于软著申请。');
+                                    
+                                    // 重置流程状态，确保任务结束
+                                    currentStep.value = 1;
+                                    isLoading.value = false;
+                                    isSubmitting.value = false;
+                                    manualRegenerating.value = false;
+                                    currentCodeGeneratingMessage.value = null;
+                                    currentApplicationFormMessage.value = null;
+                                }
                             } else if (data.event === 'tool_call') {
                                 // 处理工具调用事件
                                 console.log('Received tool_call event:', data);
@@ -460,6 +613,19 @@ const app = createApp({
                                     if (data.data.tool_name === 'handoff_to_requirement_confirm') {
                                         // 保存完整的data对象，包括所有coordinate message信息
                                         currentMsg.coordinateMessage = JSON.stringify(data, null, 2);
+                                    }
+                                    if (data.data.tool_name === 'code_generation_started') {
+                                        currentMsg.steps = [
+                                            { name: '生成项目框架', status: 'in-progress', icon: 'fa-folder-tree', content: '' },
+                                            { name: '生成核心源码', status: 'pending', icon: 'fa-code', content: '' },
+                                            { name: '代码手册整理', status: 'pending', icon: 'fa-book-open', content: '' },
+                                            { name: '生成完整手册', status: 'pending', icon: 'fa-file-alt', content: '' },
+                                            { name: '生成申报申请表', status: 'pending', icon: 'fa-table', content: '' }
+                                        ];
+                                        currentCodeGeneratingMessage.value = currentMsg;
+                                        showCodePlanDetail.value = true;
+                                        showManualDetail.value = false;
+                                        showPrdDetail.value = false;
                                     }
                                 }
 
@@ -487,13 +653,9 @@ const app = createApp({
                                     const msgIndex = messages.value.findIndex(m => m.id === aiMessageId);
                                     if (msgIndex !== -1) {
                                         const oldMsg = messages.value[msgIndex];
-                                        messages.value.splice(msgIndex, 1, {
-                                            ...oldMsg,
-                                            isStreaming: false,
-                                            displayContent: parseMarkdown(oldMsg.content),
-                                            // 保留toolName，以便工具调用显示不会消失
-                                            toolName: oldMsg.toolName
-                                        });
+                                        oldMsg.isStreaming = false;
+                                        oldMsg.displayContent = parseMarkdown(oldMsg.content);
+                                        // 保留toolName，以便工具调用显示不会消失
                                     }
                                 } else if (data.data.type === 'MANUAL') {
                                     currentStep.value = 4;
@@ -507,13 +669,9 @@ const app = createApp({
                                     const msgIndex = messages.value.findIndex(m => m.id === aiMessageId);
                                     if (msgIndex !== -1) {
                                         const oldMsg = messages.value[msgIndex];
-                                        messages.value.splice(msgIndex, 1, {
-                                            ...oldMsg,
-                                            isStreaming: false,
-                                            displayContent: parseMarkdown(oldMsg.content),
-                                            // 保留toolName，以便工具调用显示不会消失
-                                            toolName: oldMsg.toolName
-                                        });
+                                        oldMsg.isStreaming = false;
+                                        oldMsg.displayContent = parseMarkdown(oldMsg.content);
+                                        // 保留toolName，以便工具调用显示不会消失
                                     }
                                 } else if (data.data.type === 'PRD_COMPARE') {
                                     prdRegenerating.value = false;
@@ -563,6 +721,26 @@ const app = createApp({
                                     manualViewMode.value = 'preview';
 
                                     addMessage('assistant', '恭喜！带图片的完整版用户手册已生成，请查看并操作。');
+                                } else if (data.data.type === 'CODE_PLAN') {
+                                    console.log('Main loop - Received CODE_PLAN:', data.data.content);
+                                    // 开启代码规划侧边栏
+                                    const planObj = data.data.content;
+                                    codePlanData.value = planObj;
+                                    selectedCodePlanTab.value = 0; // 重置到项目结构 Tab
+                                    showCodePlanDetail.value = true;
+                                    showManualDetail.value = false;
+                                    showPrdDetail.value = false;
+                                    
+                                    // 关联当前消息，以便在代码生成过程中同步进度
+                                    aiMessage.selectedStep = 0;
+                                    aiMessage.codePlanData = planObj; // 将数据存储在消息对象中，防止丢失
+                                    aiMessage.steps = [
+                                        { name: '生成项目框架', status: 'in-progress', icon: 'fa-folder-tree', content: '' },
+                                        { name: '生成核心源码', status: 'pending', icon: 'fa-code', content: '' },
+                                        { name: '代码手册整理', status: 'pending', icon: 'fa-book-open', content: '' },
+                                        { name: '生成完整手册', status: 'pending', icon: 'fa-file-alt', content: '' }
+                                    ];
+                                    currentCodeGeneratingMessage.value = aiMessage;
                                 }
                             } else if (data.event_type === 'MSG_FINAL') {
                                 // 这是最终消息
@@ -573,15 +751,10 @@ const app = createApp({
                                 const finalMsgIndex = messages.value.findIndex(m => m.id === aiMessageId);
                                 console.log('MSG_FINAL - message index:', finalMsgIndex, 'aiMessageId:', aiMessageId);
                                 if (finalMsgIndex !== -1) {
-                                    // 使用 splice 替换整个对象以确保 Vue 响应式更新
                                     const oldMsg = messages.value[finalMsgIndex];
-                                    const newMsg = {
-                                        ...oldMsg,
-                                        isStreaming: false,
-                                        displayContent: parseMarkdown(oldMsg.content)
-                                    };
-                                    messages.value.splice(finalMsgIndex, 1, newMsg);
-                                    console.log('Set isStreaming to false via splice, content length:', newMsg.content.length);
+                                    oldMsg.isStreaming = false;
+                                    oldMsg.displayContent = parseMarkdown(oldMsg.content);
+                                    console.log('Set isStreaming to false in-place, content length:', oldMsg.content.length);
                                 }
 
                                 // 同时设置全局加载状态
@@ -609,8 +782,13 @@ const app = createApp({
                                     editRequirement.value = requirementText;
                                     showRequirementConfirm.value = true;
                                     currentStep.value = 1;
+                                    showRequirementConfirm.value = true;
                                     console.log('显示需求确认窗口，需求内容:', requirementText);
                                 }
+                            } else if (data.event === 'error') {
+                                console.error('收到后端错误事件 (Main Loop):', data.data?.message);
+                                addMessage('assistant', `抱歉，生成过程中遇到了错误：${data.data?.message || '未知错误'}`);
+                                isLoading.value = false;
                             }
                         } catch (e) {
                             console.error('Error parsing stream data:', e);
@@ -633,13 +811,9 @@ const app = createApp({
                                         const finalMsgIndex = messages.value.findIndex(m => m.id === aiMessageId);
                                         if (finalMsgIndex !== -1) {
                                             const oldMsg = messages.value[finalMsgIndex];
-                                            const newMsg = {
-                                                ...oldMsg,
-                                                isStreaming: false,
-                                                displayContent: parseMarkdown(oldMsg.content)
-                                            };
-                                            messages.value.splice(finalMsgIndex, 1, newMsg);
-                                            console.log('Set isStreaming to false from remaining buffer');
+                                            oldMsg.isStreaming = false;
+                                            oldMsg.displayContent = parseMarkdown(oldMsg.content);
+                                            console.log('Set isStreaming to false from remaining buffer in-place');
                                         }
                                         isLoading.value = false;
                                     }
@@ -1461,7 +1635,34 @@ const app = createApp({
                         currentStep.value = 4; // 进入代码文档生成阶段
                         showManualDetail.value = false; // 关闭手册面板
                         showPrdDetail.value = false; // 同时彻底关闭PRD面板，防止布局残留
-                        addMessage('assistant', '手册内容已确认，正在为您生成全套源代码...');
+                        htmlPhaseLabelLive.value = ''; // 极其重要：清理上一阶段（如区块[4/4]）的状态残留
+                        codeExtractionFrontendProgress.value = 0;
+                        codeExtractionBackendProgress.value = 0;
+                        codeExtractionMergeProgress.value = 0;
+                        codeGenProgress.value = 0; // 确保总进度条从 0 开始
+                        
+                        // 创建“代码手册”进度气泡
+                        const codeMsg = {
+                            id: messageId.value++,
+                            role: 'assistant',
+                            content: '手册内容已确认，正在为您生成全套源代码...',
+                            isStreaming: false,
+                            toolName: '代码文档生成',
+                            originalToolName: 'code_generation_started',
+                             steps: [
+                                 { name: '生成项目框架', status: 'in-progress', icon: 'fa-folder-tree', content: '' },
+                                 { name: '生成核心源码', status: 'pending', icon: 'fa-code', content: '' },
+                                 { name: '代码手册整理', status: 'pending', icon: 'fa-book', content: '' },
+                                 { name: '生成完整手册', status: 'pending', icon: 'fa-file-alt', content: '' }
+                             ],
+                            selectedStep: 0
+                        };
+                        messages.value.push(codeMsg);
+                        currentCodeGeneratingMessage.value = codeMsg;
+                        streamMessageId = codeMsg.id; // 设置当前流的消息 ID，以便后续填充数据
+                        showCodePlanDetail.value = true;
+                        showManualDetail.value = false;
+                        showPrdDetail.value = false;
                     }
                 } else if (action === 'REJECT') {
                     showManualFeedback.value = false;
@@ -1588,48 +1789,157 @@ const app = createApp({
 
                             if (data.event === 'html_stream_chunk' && data.data) {
                                 const chunkData = data.data;
+                                const phase = chunkData.phase || '';
+                                const phaseLabel = chunkData.phase_label || '';
 
-                                // 更新阶段标签
-                                if (chunkData.phase_label) {
-                                    htmlPhaseLabelLive.value = chunkData.phase_label;
+                                // 强制重置逻辑：如果收到 starting 信号，立刻清空所有进度条
+                                if (phase === 'starting') {
+                                    codeExtractionFrontendProgress.value = 0;
+                                    codeExtractionBackendProgress.value = 0;
+                                    codeExtractionMergeProgress.value = 0;
+                                    codeGenProgress.value = 0;
                                 }
 
-                                // Plan 完成时解析计划 JSON
-                                if (chunkData.phase === 'planning_done') {
+                                // 进度与状态标签路由
+                                // 只要处于代码生成阶段 (currentStep === 4)，就更新相关进度条
+                                if (currentStep.value === 4 || (currentCodeGeneratingMessage.value && currentCodeGeneratingMessage.value.selectedStep >= 1)) {
+                                    if (chunkData.progress !== undefined) codeGenProgress.value = chunkData.progress;
+                                    if (chunkData.frontend_progress !== undefined) codeExtractionFrontendProgress.value = chunkData.frontend_progress;
+                                    if (chunkData.backend_progress !== undefined) codeExtractionBackendProgress.value = chunkData.backend_progress;
+                                    if (chunkData.merge_progress !== undefined) codeExtractionMergeProgress.value = chunkData.merge_progress;
+                                    if (phaseLabel) codeGenPhaseLabel.value = phaseLabel;
+                                } else {
+                                    if (chunkData.progress !== undefined) htmlGeneratingProgress.value = chunkData.progress;
+                                    if (phaseLabel) htmlPhaseLabelLive.value = phaseLabel;
+                                }
+
+                                // 状态机逻辑处理 (Phase transitions)
+                                if (phase === 'planning_done') {
                                     htmlGeneratingProgress.value = 50;
                                 }
+                                
+                                if (phase === 'framework_done' || phase === 'generation_started') {
+                                    if (currentCodeGeneratingMessage.value) {
+                                        currentCodeGeneratingMessage.value.steps[0].status = 'completed';
+                                        currentCodeGeneratingMessage.value.steps[1].status = 'in-progress';
+                                        currentCodeGeneratingMessage.value.selectedStep = 1;
+                                    }
+                                    if (chunkData.progress === undefined) htmlGeneratingProgress.value = 50;
+                                }
 
-                                // Solve 阶段：根据 phase 更新步骤追踪
-                                if (chunkData.phase === 'solving') {
-                                    const label = chunkData.phase_label || '';
-                                    const match = label.match(/\[(\d+)\/\d+\]/);
-                                    if (match) {
-                                        const current = parseInt(match[1]) - 1; // 0-indexed
-                                        htmlStepsCurrent.value = current;
-                                        // 生成中给一半的阶段进度
-                                        if (htmlPlanData.value && htmlPlanData.value.steps) {
-                                            const total = htmlPlanData.value.steps.length;
-                                            const stepProgress = 50 / total;
-                                            htmlGeneratingProgress.value = Math.floor(50 + (current * stepProgress) + (stepProgress / 2));
+                                if (phase === 'generation_done') {
+                                    if (currentCodeGeneratingMessage.value) {
+                                        currentCodeGeneratingMessage.value.steps[1].status = 'completed';
+                                        currentCodeGeneratingMessage.value.steps[2].status = 'in-progress';
+                                        currentCodeGeneratingMessage.value.selectedStep = 2;
+                                    }
+                                }
+
+                                 if (phase === 'extracting') {
+                                     if (currentCodeGeneratingMessage.value && currentCodeGeneratingMessage.value.selectedStep < 2) {
+                                         currentCodeGeneratingMessage.value.steps[1].status = 'completed';
+                                         currentCodeGeneratingMessage.value.steps[2].status = 'in-progress';
+                                         currentCodeGeneratingMessage.value.selectedStep = 2;
+                                     }
+                                 }
+                                
+                                if (phase === 'refining_done') {
+                                    if (currentCodeGeneratingMessage.value) {
+                                        currentCodeGeneratingMessage.value.steps[2].status = 'completed';
+                                        currentCodeGeneratingMessage.value.steps[3].status = 'in-progress';
+                                        currentCodeGeneratingMessage.value.selectedStep = 3;
+                                    }
+                                }
+
+                                if (phase === 'manual_done') {
+                                    codeGenProgress.value = 100;
+                                    codeExtractionFrontendProgress.value = 100;
+                                    codeExtractionBackendProgress.value = 100;
+                                    codeExtractionMergeProgress.value = 100;
+                                    if (currentCodeGeneratingMessage.value) {
+                                        currentCodeGeneratingMessage.value.steps[2].status = 'completed';
+                                        currentCodeGeneratingMessage.value.steps[3].status = 'completed';
+                                        currentCodeGeneratingMessage.value.selectedStep = 3;
+                                    }
+                                }
+
+                                // 处理申请表生成开始事件
+                                if (phase === 'form_generation_started') {
+                                    // 创建申请表气泡
+                                    const newMsgId = addMessage('assistant', '正在为您智能合成软著申报申请表...');
+                                    const newMsg = messages.value.find(m => m.id === newMsgId);
+                                    if (newMsg) {
+                                        newMsg.selectedStep = 0;
+                                        newMsg.steps = [
+                                            { name: '生成申请表信息', status: 'in-progress', icon: 'fa-table', content: '' },
+                                            { name: '完整申请表', status: 'pending', icon: 'fa-file-signature', content: '' }
+                                        ];
+                                        newMsg.toolName = '申请表生成';
+                                        currentApplicationFormMessage.value = newMsg;
+                                    }
+                                }
+
+                                // 处理申请表生成完成事件
+                                if (phase === 'form_generation_done') {
+                                    if (currentApplicationFormMessage.value) {
+                                        const msg = currentApplicationFormMessage.value;
+                                        if (msg.steps) {
+                                            msg.steps[0].status = 'completed';
+                                            msg.steps[1].status = 'in-progress';
+                                            msg.selectedStep = 1;
                                         }
                                     }
                                 }
-                                if (chunkData.phase === 'step_done') {
-                                    const completed = chunkData.steps_completed || (htmlStepsCompleted.value + 1);
-                                    htmlStepsCompleted.value = completed;
-                                    htmlStepsCurrent.value = completed; // 移到下一步
 
-                                    if (htmlPlanData.value && htmlPlanData.value.steps) {
-                                        const total = htmlPlanData.value.steps.length;
-                                        htmlGeneratingProgress.value = Math.floor(50 + (completed / total) * 50);
+                                // 处理申请表生成最终完成事件
+                                if (phase === 'form_generation_final') {
+                                    if (currentApplicationFormMessage.value) {
+                                        const msg = currentApplicationFormMessage.value;
+                                        if (msg.steps) {
+                                            msg.steps[0].status = 'completed';
+                                            msg.steps[1].status = 'completed';
+                                            msg.selectedStep = 1;
+                                            msg.content = '软著申请的全部材料已经生成完成，请按需下载。';
+                                        }
+                                    }
+                                    
+                                    // 创建任务完成提示气泡
+                                    addMessage('assistant', '恭喜！软件著作权申请材料已经全部生成完成，包括：\n\n1. 软件需求规格说明书（PRD）\n2. 用户手册（带系统截图）\n3. 代码手册（核心代码提取）\n4. 软件著作权登记申请表\n\n您可以根据需要下载这些材料，用于软著申请。');
+                                    
+                                    // 重置流程状态，确保任务结束
+                                    currentStep.value = 1;
+                                    isLoading.value = false;
+                                    isSubmitting.value = false;
+                                    manualRegenerating.value = false;
+                                    currentCodeGeneratingMessage.value = null;
+                                    currentApplicationFormMessage.value = null;
+                                }
+
+                                // Plan-and-Solve: 模块进度追踪
+                                if (phase === 'solving') {
+                                    const match = phaseLabel.match(/\[(\d+)\/\d+\]/);
+                                    if (match) {
+                                        const currentIdx = parseInt(match[1]) - 1; 
+                                        htmlStepsCurrent.value = currentIdx;
+                                        if (htmlPlanData.value && htmlPlanData.value.steps) {
+                                            const total = htmlPlanData.value.steps.length;
+                                            const stepProgress = 50 / total;
+                                            htmlGeneratingProgress.value = Math.floor(50 + (currentIdx * stepProgress) + (stepProgress / 2));
+                                        }
                                     }
                                 }
 
-                                // 累加生成的 HTML 内容（仅在有文本内容时）
+                                if (phase === 'step_done' && chunkData.step_index !== undefined) {
+                                    const completedNum = chunkData.steps_completed || (htmlStepsCompleted.value + 1);
+                                    htmlStepsCompleted.value = completedNum;
+                                    htmlStepsCurrent.value = completedNum; // 移至下一项
+                                    console.log(`Step ${chunkData.step_index} marked done. Total completed: ${completedNum}`);
+                                }
+
+                                // 累加生成的 HTML 内容
                                 if (chunkData.content) {
                                     staticHtml.value += chunkData.content;
                                     scrollToBottom('detail-container');
-                                    // 同步更新到步骤面板的 content 中
                                     if (currentPrdConfirmedMessage.value) {
                                         currentPrdConfirmedMessage.value.steps[1].content = staticHtml.value;
                                         if (currentPrdDetailMessage.value && currentPrdDetailMessage.value.id === currentPrdConfirmedMessage.value.id) {
@@ -1637,6 +1947,12 @@ const app = createApp({
                                         }
                                     }
                                 }
+                            }
+                            
+                            // 软著申请表流式内容处理
+                            if (data.event === 'form_chunk' && data.data) {
+                                applicationFormMd.value += data.data.content;
+                                scrollToBottom('detail-container');
                             }
 
                             // 后端推送 plan JSON 数据（通过专属事件）
@@ -1652,7 +1968,60 @@ const app = createApp({
                             if (data.event === 'msg_form' && data.data) {
                                 console.log('收到 msg_form 事件:', data.data.type, 'manualRegenerating:', manualRegenerating.value, 'waitingForNewManual:', waitingForNewManual.value, 'newManualContent长度:', newManualContent.value.length);
                                 formDataReceived = data.data;
-                                if (manualRegenerating.value && data.data.type === 'MANUAL') {
+                                if (data.data.type === 'CODE_PLAN') {
+                                    console.log('Feedback loop - Received CODE_PLAN:', data.data.content);
+                                    // 开启代码规划侧边栏
+                                    const planObj = data.data.content;
+                                    codePlanData.value = planObj;
+                                    selectedCodePlanTab.value = 0; // 重置到项目结构 Tab
+                                    showCodePlanDetail.value = true;
+                                    showManualDetail.value = false;
+                                    showPrdDetail.value = false;
+
+                                    // 记录当前消息，以便追踪进度条
+                                    if (streamMessageId) {
+                                        const aiMsg = messages.value.find(m => m.id === streamMessageId);
+                                        if (aiMsg) {
+                                            aiMsg.selectedStep = 0;
+                                            aiMsg.codePlanData = planObj; // 同步数据到消息对象
+                                            aiMsg.steps = [
+                                                { name: '生成项目框架', status: 'completed', icon: 'fa-folder-tree', content: '' },
+                                                { name: '生成核心源码', status: 'pending', icon: 'fa-code', content: '' },
+                                                { name: '代码手册整理', status: 'pending', icon: 'fa-book-open', content: '' },
+                                                { name: '生成完整手册', status: 'pending', icon: 'fa-file-alt', content: '' }
+                                            ];
+                                            currentCodeGeneratingMessage.value = aiMsg;
+                                        }
+                                    }
+                                 } else if (data.data.type === 'FORM_DATA') {
+                                     console.log('收到 Form Data:', data.data.content);
+                                     applicationFormData.value = data.data.content;
+                                     // 更新archiveResult以确保预览和下载链接正常工作
+                                     if (!archiveResult.value) {
+                                         archiveResult.value = {};
+                                     }
+                                     archiveResult.value.application_form_url = data.data.file_url;
+                                     if (currentApplicationFormMessage.value) {
+                                         const msg = currentApplicationFormMessage.value;
+                                         if (msg.steps) {
+                                             // 更新步骤状态
+                                             msg.steps[0].status = 'completed';
+                                             msg.steps[1].status = 'completed';
+                                             msg.selectedStep = 1;
+                                             // 更新消息内容为完成状态
+                                             msg.content = '软著申请的全部材料已经生成完成，请按需下载。';
+                                         }
+                                     }
+                                     // 重置流程状态，确保任务结束
+                                     currentStep.value = 1;
+                                     isLoading.value = false;
+                                 } else if (data.data.type === 'CODE_GEN_PLAN') {
+                                    console.log('收到 Code Gen Plan:', data.data.content);
+                                    codeGenPlanData.value = data.data.content;
+                                    if (data.data.content?.files_status) {
+                                        codeGenFileStatus.value = data.data.content.files_status;
+                                    }
+                                } else if (manualRegenerating.value && data.data.type === 'MANUAL') {
                                     if (waitingForNewManual.value) {
                                         console.log('--- 忽略陈旧状态的 MSG_FORM (图谱恢复时重放的旧数据) ---');
                                         waitingForNewManual.value = false;
@@ -1704,6 +2073,49 @@ const app = createApp({
                                     showHtmlPreview.value = false;
                                     showManualFeedback.value = false;
                                     showImageUpload.value = true;
+                                } else if (action === 'APPROVE' && data.data.type === 'CODE') {
+                                    if (currentCodeGeneratingMessage.value) {
+                                        currentCodeGeneratingMessage.value.steps[1].status = 'completed';
+                                        currentCodeGeneratingMessage.value.steps[2].status = 'in-progress';
+                                        currentCodeGeneratingMessage.value.selectedStep = 2;
+                                    }
+                                    htmlPhaseLabelLive.value = '';
+                                } else if ((action === 'APPROVE' || true) && data.data.type === 'CODE_MANUAL') {
+                                    if (currentCodeGeneratingMessage.value) {
+                                        currentCodeGeneratingMessage.value.steps[2].status = 'completed';
+                                        
+                                        const step3 = currentCodeGeneratingMessage.value.steps[3];
+                                        step3.status = 'completed';
+                                        // 设置说明文档内容
+                                        step3.content = data.data.content?.readme_content || '项目说明文档已整理完成';
+                                        if (data.data.file_url) {
+                                            step3.file_url = data.data.file_url;
+                                        }
+                                        // 存储提取结果
+                                        codeManualResult.value = data.data.content;
+                                        // 更新archiveResult以确保预览和下载链接正常工作
+                                        if (!archiveResult.value) {
+                                            archiveResult.value = {};
+                                        }
+                                        archiveResult.value.code_manual_url = data.data.content?.file_url || data.data.file_url || '/save/default/materials/code_manual.md';
+                                        archiveResult.value.code_manual_content = data.data.content?.manual_final || data.data.content?.readme_content;
+                                        currentCodeGeneratingMessage.value.selectedStep = 3;
+                                    }
+                                    htmlPhaseLabelLive.value = '';
+                                    isLoading.value = false;
+                                } else if (data.data.type === 'ARCHIVE_DONE') {
+                                    archiveResult.value = data.data.content;
+                                    // 确保code_manual_url有默认值
+                                    if (!archiveResult.value.code_manual_url) {
+                                        archiveResult.value.code_manual_url = '/save/default/materials/code_manual.md';
+                                    }
+                                    // 兼容以前的 display 变量名，确保 index.html 渲染正确
+                                    codeManualResult.value = { manual_final: data.data.content.code_manual_content, total_lines: '3000+' };
+                                    if (currentCodeGeneratingMessage.value) {
+                                        currentCodeGeneratingMessage.value.steps[3].status = 'completed';
+                                        currentCodeGeneratingMessage.value.selectedStep = 3;
+                                    }
+                                    isLoading.value = false;
                                 } else if (action === 'APPROVE' && data.data.type === 'IMAGE_UPLOAD') {
                                     htmlRegenerating.value = false;
                                     manualRegenerating.value = false;
@@ -1740,6 +2152,37 @@ const app = createApp({
                                         }
                                     }
                                 }
+                                
+                                // 处理申请表生成流式内容
+                                if (data.event === 'form_chunk' && data.data && data.data.content) {
+                                    if (currentApplicationFormMessage.value) {
+                                        // 累加申请表内容到第一个步骤
+                                        if (!currentApplicationFormMessage.value.steps[0].content) {
+                                            currentApplicationFormMessage.value.steps[0].content = '';
+                                        }
+                                        currentApplicationFormMessage.value.steps[0].content += data.data.content;
+                                    }
+                                }
+                                
+                                // 处理申请表数据完成事件
+                                if (data.event === 'msg_form' && data.data && data.data.type === 'FORM_DATA') {
+                                    if (currentApplicationFormMessage.value) {
+                                        currentApplicationFormMessage.value.steps[0].status = 'completed';
+                                        currentApplicationFormMessage.value.steps[1].status = 'completed';
+                                        currentApplicationFormMessage.value.selectedStep = 1;
+                                        currentApplicationFormMessage.value.formData = data.data.content;
+                                        currentApplicationFormMessage.value.fileUrl = data.data.file_url;
+                                    }
+                                    // 显示申请表完成提示
+                                    addMessage('assistant', '软著申请的全部材料已经生成完成，请按需下载。');
+                                }
+                                
+                                else if (data.event === 'error') {
+                                    console.error('收到后端错误事件 (Feedback Loop):', data.data?.message);
+                                    addMessage('assistant', `抱歉，生成过程中遇到了错误：${data.data?.message || '未知错误'}`);
+                                    isLoading.value = false;
+                                    manualRegenerating.value = false;
+                                }
                             }
 
                             if (data.event_type === 'MSG_FINAL') {
@@ -1747,11 +2190,8 @@ const app = createApp({
                                     const finalMsgIndex = messages.value.findIndex(m => m.id === streamMessageId);
                                     if (finalMsgIndex !== -1) {
                                         const oldMsg = messages.value[finalMsgIndex];
-                                        messages.value.splice(finalMsgIndex, 1, {
-                                            ...oldMsg,
-                                            isStreaming: false,
-                                            displayContent: parseMarkdown(oldMsg.content)
-                                        });
+                                        oldMsg.isStreaming = false;
+                                        oldMsg.displayContent = parseMarkdown(oldMsg.content);
                                     }
                                 }
                                 isLoading.value = false;
@@ -1764,6 +2204,13 @@ const app = createApp({
 
                     if (done) {
                         console.log('HTTP 流读取完毕，手动生成过程彻底结束。');
+
+                        // 更新代码生成气泡为完成状态
+                        if (currentCodeGeneratingMessage.value) {
+                            currentCodeGeneratingMessage.value.steps.forEach(s => s.status = 'completed');
+                            currentCodeGeneratingMessage.value.selectedStep = 3;
+                            currentCodeGeneratingMessage.value.displayContent = '源代码及手册生成完毕。';
+                        }
 
                         if (manualRegenerating.value) {
                             // 结算最终状态
@@ -1978,16 +2425,68 @@ const app = createApp({
             msg.selectedStep = stepIndex;
         };
 
+        const toggleCodePlanDetail = (msg) => {
+            console.log('toggleCodePlanDetail called with:', msg ? 'msg' : 'null');
+            if (msg) {
+                currentCodeGeneratingMessage.value = msg;
+                // 从消息对象中还原 codePlanData，确保历史气泡也能正确展示详情
+                if (msg.codePlanData) {
+                    codePlanData.value = msg.codePlanData;
+                } else if (msg.id === currentCodeGeneratingMessage.value?.id && codePlanData.value) {
+                    // 如果消息对象里没有但全局里有（可能是刚生成的），则同步回去
+                    msg.codePlanData = codePlanData.value;
+                }
+                showCodePlanDetail.value = true;
+                showManualDetail.value = false;
+                showPrdDetail.value = false;
+                // 重置选中的步骤为当前点击的步骤
+                // if (msg.selectedStep === undefined) msg.selectedStep = 0; 
+            } else {
+                showCodePlanDetail.value = false;
+            }
+        };
+
+        const submitCodePlanFeedback = async (action) => {
+            if (isSubmitting.value) return;
+            isSubmitting.value = true;
+            
+            try {
+                // 这里调用 feedback 接口，后端 code_plan_feedback_node 会捕获这个中断后的输出
+                const response = await fetch('/api/prd/feedback', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: action, content: '' })
+                });
+                
+                if (action === 'APPROVE') {
+                    showCodePlanDetail.value = false;
+                    // 更新进度气泡：框架完成，进入代码生成
+                    if (currentCodeGeneratingMessage.value) {
+                        currentCodeGeneratingMessage.value.steps[0].status = 'completed';
+                        currentCodeGeneratingMessage.value.steps[1].status = 'in-progress';
+                        currentCodeGeneratingMessage.value.selectedStep = 1;
+                    }
+                }
+            } catch (error) {
+                console.error('Failed to submit code plan feedback:', error);
+            } finally {
+                isSubmitting.value = false;
+            }
+        };
+
+
         // 切换 prd_confirmed 气泡的详情视图
         const togglePrdDetail = (msg) => {
             console.log('togglePrdDetail called with:', msg ? msg.id : 'null');
             if (msg && msg.id) {
                 currentPrdDetailMessage.value = msg;
                 showPrdDetail.value = true;
-                showManualDetail.value = false; // 互斥，确保布局正确
+                showManualDetail.value = false;
+                showCodePlanDetail.value = false;
             } else {
                 showPrdDetail.value = false;
-                showManualDetail.value = false; // 彻底清除，恢复布局
+                showManualDetail.value = false;
+                showCodePlanDetail.value = false;
             }
         };
 
@@ -1997,10 +2496,12 @@ const app = createApp({
             if (msg && msg.id) {
                 currentPrdDetailMessage.value = msg;
                 showManualDetail.value = true;
-                showPrdDetail.value = false; // 互斥
+                showPrdDetail.value = false;
+                showCodePlanDetail.value = false;
             } else {
                 showManualDetail.value = false;
-                showPrdDetail.value = false; // 彻底清除，恢复布局
+                showPrdDetail.value = false;
+                showCodePlanDetail.value = false;
             }
         };
 
@@ -2059,6 +2560,21 @@ const app = createApp({
             htmlPhaseLabelLive,
             showPlanDetail,
             showStepsDetail,
+            currentCodeGeneratingMessage,
+            showCodePlanDetail,
+            applicationFormMd,
+            codePlanData,
+            codeGenPlanData,
+            codeGenProgress,
+            codeGenPhaseLabel,
+            codeGenFileStatus,
+            codeManualResult,
+            archiveResult,
+            codeExtractionFrontendProgress,
+            codeExtractionBackendProgress,
+            codeExtractionMergeProgress,
+            toggleCodePlanDetail,
+            submitCodePlanFeedback,
             resetChat,
             saveSession,
             downloadMaterials,
@@ -2072,6 +2588,7 @@ const app = createApp({
             skipUpload,
             formatFileSize,
             parseMarkdown,
+            displayCodeManual,
             handleContainerScroll,
             showRequirementConfirm,
             editRequirement,
@@ -2119,7 +2636,12 @@ const app = createApp({
             manualViewMode,
             manualActiveTab,
             submitManual,
-            cancelManualConfirm
+            cancelManualConfirm,
+            generateApplicationForm
         };
     }
-}).mount('#app');
+});
+
+// 挂载应用并暴露到 window
+const vm = app.mount('#app');
+window.app = vm;

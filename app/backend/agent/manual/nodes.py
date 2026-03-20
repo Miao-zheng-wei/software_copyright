@@ -490,7 +490,7 @@ async def manual_img_upload_node(
     state: ManualState,
     config: RunnableConfig,
     writer: StreamWriter,
-) -> Command[Literal["code_subgraph", "__end__"]]:
+) -> Command[Literal["code_plan", "__end__"]]:
     from pathlib import Path
     import os
     
@@ -649,12 +649,12 @@ async def manual_img_upload_node(
     
     logger.info(f"Final manual content prepared. Length: {len(manual_final)}")
 
-    # 顺便生成一个网页可看的Markdown文件，方便用户直接通过链接访问！
-    save_dir = Path("save") / "manuals"
+    # 顺便生成一个网页可看的Markdown文件，且同步到 materials 目录
+    session_id = str(config.get("configurable", {}).get("thread_id", "default"))
+    save_dir = Path("save") / session_id / "materials"
     save_dir.mkdir(parents=True, exist_ok=True)
-    import uuid
-    final_file_id = f"manual_{uuid.uuid4().hex[:8]}.md"
-    file_path = save_dir / final_file_id
+    
+    file_path = save_dir / "use_manual.md"
     file_path.write_text(manual_final, encoding="utf-8")
     
     # 发送一个事件给前端，提供生成的在线用户手册链接
@@ -664,7 +664,7 @@ async def manual_img_upload_node(
             "msg_id": generate_id(),
             "content": manual_final,
             "type": "MANUAL_FINAL",
-            "file_url": f"/api/manual/download/{final_file_id}"
+            "file_url": f"/save/{session_id}/materials/use_manual.md"
         }
     })
 
@@ -680,7 +680,7 @@ async def manual_img_upload_node(
 def manual_final_node(
     state: ManualState,
     writer: StreamWriter,
-) -> Command[Literal["code_subgraph", "__end__"]]:
+) -> Command[Literal["code_plan", "__end__"]]:
     """完整文档展示节点，确认后进入代码生成子图。"""
     logger.info("Entering manual_final_node - Complete document display")
 
@@ -714,10 +714,10 @@ def manual_final_node(
                 logger.info(f"User provided final content during confirmation. Length: {len(new_content)}")
                 update_dict["manual_final"] = new_content
 
-            logger.info("Final document confirmed, jumping to code generation subgraph")
+            logger.info("Final document confirmed, jumping to code generation plan")
             return Command(
                 update=update_dict,
-                goto="code_subgraph"
+                goto="code_plan"
             )
         else:
             # 允许用户在这里继续修改，或者根据需求返回之前的节点

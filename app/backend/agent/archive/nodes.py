@@ -46,7 +46,10 @@ async def archive_node(
         "prd_content": state.get("prd_content", ""),
         "manual_content": state.get("manual_content", ""),
         "img_description": state.get("img_description", ""),
-        "code_content": state.get("code_content", {}),
+        "code_content": {
+            "frontend_code": state.get("code_content", {}).get("frontend_extracted", ""),
+            "backend_code": state.get("code_content", {}).get("backend_extracted", ""),
+        },
         "readme_content": state.get("readme_content", ""),
     }
 
@@ -62,18 +65,55 @@ async def archive_node(
 
     logger.info("Archive completed")
 
-    output_dir = Path(configurable.output_base_dir) / "materials"
+    # 使用固定的default路径，与用户手册保持一致
+    session_id = "default"
+    output_dir = Path("save") / session_id / "materials"
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    application_form_path = output_dir / "application_form.docx"
-    code_manual_path = output_dir / "code_manual.docx"
-    use_manual_path = output_dir / "use_manual.docx"
+    # 1. 用户说明书 (Use Manual)
+    use_manual_content = state.get("manual_content", "")
+    use_manual_path = output_dir / "use_manual.md"
+    use_manual_path.write_text(use_manual_content, encoding="utf-8")
 
-    application_form_path.write_text(archive_result, encoding="utf-8")
-    code_manual_path.write_text(archive_result, encoding="utf-8")
-    use_manual_path.write_text(archive_result, encoding="utf-8")
+    # 2. 源代码手册 (Code Manual)
+    # 优先展示 Step 4 提取的 3000 行核心代码
+    code_content = state.get("code_content", {})
+    code_manual_content = "# 计算机软件著作权登记：源代码手册\n\n"
+    code_manual_content += "## 1. 前端核心业务逻辑\n\n"
+    code_manual_content += "```javascript\n"
+    code_manual_content += code_content.get("frontend_extracted", "（暂无数据）")
+    code_manual_content += "\n```\n\n---\n\n## 2. 后端核心业务逻辑\n\n"
+    code_manual_content += "```python\n"
+    code_manual_content += code_content.get("backend_extracted", "（暂无数据）")
+    code_manual_content += "\n```"
+    
+    code_manual_path = output_dir / "code_manual.md"
+    code_manual_path.write_text(code_manual_content, encoding="utf-8")
 
-    message.content = "软著申请材料已生成"
+    # 3. 申请表 (Application Form) - 先创建一个占位 MD，后续 form_generate 节点会覆盖它
+    application_form_path = output_dir / "application_form.md"
+    if not application_form_path.exists():
+        application_form_path.write_text("# 申请表正在生成中...", encoding="utf-8")
+
+    message.content = "所有软著材料已整理并归档完成。"
+
+    writer(
+        {
+            "event": EventType.MSG_FORM,
+            "data": {
+                "msg_id": message_id,
+                "content": {
+                    "application_form_url": f"/save/{session_id}/materials/application_form.md",
+                    "code_manual_url": f"/save/{session_id}/materials/code_manual.md",
+                    "use_manual_url": f"/save/{session_id}/materials/use_manual.md",
+                    "use_manual_content": use_manual_content, # 用于前端立即展示
+                    "code_manual_content": code_manual_content,
+                    "summary": "已生成申请表、代码手册和用户手册，所有文件已落盘。"
+                },
+                "type": "ARCHIVE_DONE",
+            },
+        }
+    )
 
     return Command(
         update={
@@ -82,5 +122,5 @@ async def archive_node(
             "code_manual": str(code_manual_path),
             "use_manual": str(use_manual_path),
         },
-        goto="__end__",
+        goto="form_generate",
     )

@@ -26,6 +26,7 @@ class EventType(str, Enum):
     MSG_FILE = "msg_file"
     FORM_DATA = "form_data"
     IMAGE_UPLOAD = "image_upload"
+    HTML_STREAM_CHUNK = "html_stream_chunk"
 
 
 class ResumeAction(str, Enum):

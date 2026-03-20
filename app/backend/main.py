@@ -6,6 +6,8 @@
 import asyncio
 import json
 import os
+import urllib
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, AsyncIterator
@@ -626,6 +628,193 @@ async def download_manual(filename: str):
         raise
     except Exception as e:
         logger.error(f"Failed to read manual file: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/md/preview")
+async def preview_markdown_file(file_path: str):
+    """通用 Markdown 预览接口，返回渲染后的 HTML 页面"""
+    try:
+        # 安全性检查
+        if ".." in file_path:
+            raise HTTPException(status_code=400, detail="Invalid file path")
+        
+        # 处理路径
+        if file_path.startswith("/save/"):
+            file_path = file_path[1:]
+            
+        input_path = Path(file_path)
+        if not input_path.exists():
+             raise HTTPException(status_code=404, detail=f"File not found: {file_path}")
+
+        markdown_content = input_path.read_text(encoding="utf-8")
+        
+        # 判断是否为代码手册文件
+        is_code_manual = "code_manual" in file_path.lower()
+        
+        # 使用与说明书一致的 HTML 模板进行渲染
+        from datetime import datetime
+        
+        if is_code_manual:
+            # 代码手册：使用纯文本格式显示，保持原始缩进和换行
+            # 按文件分割并格式化显示
+            file_blocks = markdown_content.split("// File: ")
+            formatted_content = []
+            
+            for block in file_blocks:
+                if not block.strip():
+                    continue
+                lines = block.split("\n")
+                file_name = lines[0].strip() if lines else "Unknown"
+                file_content = "\n".join(lines[1:])
+                
+                # HTML 转义
+                file_content_escaped = (file_content
+                    .replace("&", "&amp;")
+                    .replace("<", "&lt;")
+                    .replace(">", "&gt;")
+                    .replace('"', "&quot;")
+                    .replace("'", "&#039;"))
+                
+                formatted_content.append(f"""
+                <div style="margin-bottom: 30px; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
+                    <div style="background: #1e293b; color: #e2e8f0; padding: 12px 20px; font-family: 'Courier New', monospace; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 10px;">
+                        <i class="fas fa-file-code" style="color: #38bdf8;"></i>
+                        {file_name}
+                    </div>
+                    <pre style="background: #f8fafc; padding: 20px; margin: 0; overflow-x: auto; font-family: 'Courier New', 'Monaco', 'Menlo', monospace; font-size: 13px; line-height: 1.6; white-space: pre; word-wrap: normal;"><code>{file_content_escaped}</code></pre>
+                </div>
+                """)
+            
+            content_html = "".join(formatted_content)
+            
+            html_template = f"""
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>代码文档预览</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {{ box-sizing: border-box; min-width: 200px; max-width: 1000px; margin: 0 auto; padding: 40px 20px; background-color: #f3f4f6; font-family: 'Inter', sans-serif; }}
+        .header {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 25px; }}
+        .btn {{ display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px; border-radius: 6px; font-size: 14px; font-weight: 600; text-decoration: none; background: #2563eb; color: white; }}
+        .content-area {{ background-color: white; padding: 40px; border-radius: 12px; box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1); border: 1px solid rgba(0,0,0,0.05); }}
+        pre {{ white-space: pre; word-wrap: normal; tab-size: 4; }}
+        code {{ font-family: 'Courier New', 'Monaco', 'Menlo', 'Ubuntu Mono', monospace; }}
+    </style>
+</head>
+<body>
+    <header class="header">
+        <h2 style="margin:0"><i class="fas fa-file-code" style="color: #2563eb; margin-right: 10px;"></i>代码文档预览</h2>
+        <div class="actions">
+            <a href="/api/pdf/generate?file_path={file_path}" class="btn"><i class="fas fa-file-pdf"></i> 下载 PDF</a>
+            <button onclick="window.print()" class="btn" style="background:white; color:#374151; border:1px solid #d1d5db"><i class="fas fa-print"></i> 打印</button>
+        </div>
+    </header>
+    <div class="content-area">
+        {content_html}
+    </div>
+</body>
+</html>
+"""
+        else:
+            # 其他文档（申请表、用户手册等）：使用 Markdown 渲染
+            html_template = f"""
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>申报文档预览</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/github-markdown-css/5.2.0/github-markdown-light.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <style>
+        body {{ box-sizing: border-box; min-width: 200px; max-width: 900px; margin: 0 auto; padding: 40px 20px; background-color: #f3f4f6; font-family: 'Inter', sans-serif; }}
+        .markdown-body {{ background-color: white; padding: 60px 80px; border-radius: 12px; box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1); border: 1px solid rgba(0,0,0,0.05); }}
+        .header {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 25px; }}
+        .btn {{ display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px; border-radius: 6px; font-size: 14px; font-weight: 600; text-decoration: none; background: #2563eb; color: white; }}
+        pre {{ white-space: pre-wrap; word-wrap: break-word; }}
+        code {{ font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace; }}
+        .markdown-body p {{ white-space: pre-wrap; }}
+    </style>
+</head>
+<body>
+    <header class="header">
+        <h2 style="margin:0">文档预览</h2>
+        <div class="actions">
+            <a href="/api/pdf/generate?file_path={file_path}" class="btn"><i class="fas fa-file-pdf"></i> 下载 PDF</a>
+            <button onclick="window.print()" class="btn" style="background:white; color:#374151; border:1px solid #d1d5db"><i class="fas fa-print"></i> 打印</button>
+        </div>
+    </header>
+    <article class="markdown-body" id="content-area"></article>
+    <script>
+        // 配置marked.js以正确处理换行
+        marked.setOptions({{
+            breaks: true,
+            gfm: true
+        }});
+        const rawContent = decodeURIComponent('{urllib.parse.quote(markdown_content)}');
+        document.getElementById('content-area').innerHTML = marked.parse(rawContent);
+    </script>
+</body>
+</html>
+"""
+        return HTMLResponse(content=html_template)
+    except Exception as e:
+        logger.error(f"Markdown preview failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/pdf/generate")
+async def generate_pdf_from_file(file_path: str):
+    """通用 PDF 生成接口，接受相对于项目根目录的路径或 /save/ 开头的路径"""
+    try:
+        # 安全性检查：防止路径穿越
+        if ".." in file_path:
+            raise HTTPException(status_code=400, detail="Invalid file path")
+        
+        # 处理可能的 /save/ 前缀
+        if file_path.startswith("/save/"):
+            file_path = file_path[1:] # 移除领先的 /
+            
+        input_path = Path(file_path)
+        if not input_path.exists():
+             raise HTTPException(status_code=404, detail=f"File not found: {file_path}")
+
+        from app.backend.utils.converters.md2pdf import convert_md_file_to_pdf_async, init_assets
+        init_assets()
+        
+        output_filename = input_path.stem + ".pdf"
+        output_dir = Path("save") / "pdf_gen"
+        output_dir.mkdir(parents=True, exist_ok=True)
+        output_path = output_dir / f"{uuid.uuid4().hex[:8]}_{output_filename}"
+        
+        await convert_md_file_to_pdf_async(input_path, str(output_path))
+        
+        from fastapi.responses import FileResponse
+        # 根据原始文件名决定下载名称
+        download_name = "申报材料.pdf"
+        if "code_manual" in file_path:
+            download_name = f"源代码手册_{datetime.now().strftime('%Y%md')}.pdf"
+        elif "application_form" in file_path:
+            download_name = f"软件著作权申请表_{datetime.now().strftime('%Y%md')}.pdf"
+        elif "use_manual" in file_path:
+            download_name = f"系统使用说明书_{datetime.now().strftime('%Y%md')}.pdf"
+
+        return FileResponse(
+            path=output_path,
+            filename=download_name,
+            media_type="application/pdf"
+        )
+    except Exception as e:
+        logger.error(f"Generic PDF generation failed: {e}")
+        import traceback
+        traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
 

@@ -15,15 +15,11 @@ from app.backend.agent.manual import (
 from app.backend.agent.code import (
     CodeState,
     code_plan_node,
-    code_plan_feedback_node,
     code_generate_node,
     code_human_feedback_node,
     code_manual_generate_node,
 )
-from app.backend.agent.archive import (
-    ArchiveState,
-    archive_node,
-)
+from app.backend.agent.archive.form_node import form_generate_node
 
 
 def build_main_graph() -> StateGraph:
@@ -43,30 +39,14 @@ def build_main_graph() -> StateGraph:
     graph.add_node("manual_img_upload", manual_img_upload_node)
     graph.add_node("manual_final", manual_final_node)
 
-    code_builder = StateGraph(CodeState)
-    code_builder.add_node("code_plan", code_plan_node)
-    code_builder.add_node("code_plan_feedback", code_plan_feedback_node)
-    code_builder.add_node("code_generate", code_generate_node)
-    code_builder.add_node("code_human_feedback", code_human_feedback_node)
-    code_builder.add_node("code_manual_generate", code_manual_generate_node)
-
-    code_builder.add_edge(START, "code_plan")
-    code_builder.add_edge("code_plan", "code_plan_feedback")
-    code_builder.add_edge("code_plan_feedback", "code_generate")
-    code_builder.add_edge("code_generate", "code_human_feedback")
-    code_builder.add_edge("code_human_feedback", "code_manual_generate")
-    code_builder.add_edge("code_manual_generate", END)
-
-    code_graph = code_builder.compile()
-    graph.add_node("code_subgraph", code_graph)
-
-    archive_builder = StateGraph(ArchiveState)
-    archive_builder.add_node("archive", archive_node)
-    archive_builder.add_edge(START, "archive")
-    archive_builder.add_edge("archive", END)
-
-    archive_graph = archive_builder.compile()
-    graph.add_node("archive_subgraph", archive_graph)
+    # 代码生成节点
+    graph.add_node("code_plan", code_plan_node)
+    graph.add_node("code_generate", code_generate_node)
+    graph.add_node("code_human_feedback", code_human_feedback_node)
+    graph.add_node("code_manual_generate", code_manual_generate_node)
+    
+    # 申请表生成节点
+    graph.add_node("form_generate", form_generate_node)
 
     graph.add_edge(START, "coordinator")
 
@@ -98,15 +78,14 @@ def build_main_graph() -> StateGraph:
         },
     )
 
-    # 不需要为 prd_generate 添加固定边，因为这个节点自己返回 goto
-    # 不需要为 prd_human_feedback 添加条件路由，因为这个节点直接返回 goto
-    # 不需要为 prd_redisplay 添加条件路由，因为这个节点也直接返回 goto
-    
-    # Manual 节点也直接在主图中，通过 Command 返回 goto
+    # 业务主流程边
     graph.add_edge("manual_img_upload", "manual_final")
-    graph.add_edge("manual_final", "code_subgraph")
-    graph.add_edge("code_subgraph", "archive_subgraph")
-    graph.add_edge("archive_subgraph", END)
+    graph.add_edge("manual_final", "code_plan")
+    graph.add_edge("code_plan", "code_generate")
+    graph.add_edge("code_generate", "code_human_feedback")
+    graph.add_edge("code_human_feedback", "code_manual_generate")
+    graph.add_edge("code_manual_generate", "form_generate")
+    graph.add_edge("form_generate", END)
 
     return graph
 

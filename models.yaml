@@ -14,8 +14,8 @@ aliases:
 providers:
   openai:
     provider_name: openai
-    base_url: https://www.dmxapi.cn/v1
-    api_key: sk-j5N9SbPZ7QwghFt2EBwQSEaXGwJu0l01qxYulc4gJLaFkLXB
+    base_url: https://api.deepseek.com/v1
+    api_key: sk-3a7df3f9f3c3495dbda6bcb1efed8402
     compatibility_options:
       supported_tool_choice: ["auto", "none", "required", "specific"]
       supported_response_format: ["json_schema", "json_mode"]

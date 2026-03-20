@@ -32,3 +32,4 @@ class State(MessagesState):
     application_form: Optional[str] = None
     code_manual: Optional[str] = None
     use_manual: Optional[str] = None
+    application_form_data: Optional[Dict] = None
