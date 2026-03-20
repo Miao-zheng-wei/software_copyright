@@ -24,7 +24,7 @@
 
 <div align="center">
 
-https://github.com/user-attachments/assets/show_video.mp4
+[https://github.com/user-attachments/assets/show_video.mp4](https://github.com/kaibairen/software-copyright/blob/main/readme_video/show_video.mp4)
 
 > 完整演示视频展示了从需求输入到材料生成的全流程操作
 
