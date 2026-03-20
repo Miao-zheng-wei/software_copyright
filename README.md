@@ -26,7 +26,8 @@
 
 <div align="center">
 
-[![演示视频](readme_video/show_video.mp4)](readme_video/show_video.mp4)
+
+https://github.com/user-attachments/assets/eafdac5b-25fc-4f2c-9201-8c5421abc494
 
 > 完整演示视频展示了从需求输入到材料生成的全流程操作
 
