@@ -1,3 +1,4 @@
+
 # 软件著作权申请文档智能生成助手
 
 <div align="center">
@@ -22,11 +23,10 @@
 
 ## 演示视频
 
+
 <div align="center">
 
-<video src="./readme_video/show_video.mp4" controls="controls" width="100%" style="max-width: 800px;">
-  您的浏览器不支持视频播放
-</video>
+[![演示视频](readme_video/show_video.mp4)](readme_video/show_video.mp4)
 
 > 完整演示视频展示了从需求输入到材料生成的全流程操作
 
