@@ -24,7 +24,7 @@
 
 <div align="center">
 
-<video src="https://github.com/kaibairen/software-copyright/raw/main/readme_video/show_video.mp4" controls="controls" width="100%" style="max-width: 800px;">
+<video src="./readme_video/show_video.mp4" controls="controls" width="100%" style="max-width: 800px;">
   您的浏览器不支持视频播放
 </video>
 
