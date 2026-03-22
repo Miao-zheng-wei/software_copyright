@@ -33,6 +33,12 @@ https://github.com/user-attachments/assets/eafdac5b-25fc-4f2c-9201-8c5421abc494
 
 </div>
 
+## 最新优化与更新
+
+- **前后端架构扁平化**：重构项目目录结构，移除了冗余的 `backend` 嵌套，简化代码路径组织，使架构更清晰。
+- **SSE 流式通讯鲁棒性增强**：重写了前端统一流处理机制 (`handleStreamEvent`)，精准捕获后端从代码手册提取到归档打包全生命周期的各类状态机事件，确保工作流从头到尾的无缝衔接。
+- **LangGraph 状态机及索引优化**：修复代码合成与申请表合成过程中的索引越界及断流问题，确保多模块流转的 100% 连贯性。
+
 ## 功能特点
 
 ### 🤖 智能需求收集
@@ -122,17 +128,16 @@ https://github.com/user-attachments/assets/eafdac5b-25fc-4f2c-9201-8c5421abc494
 ```
 software-copyright/
 ├── app/
-│   └── backend/
-│       ├── agent/                 # LangGraph Agent 核心
-│       │   ├── planner/           # 需求规划模块
-│       │   ├── code/              # 代码生成模块
-│       │   ├── manual/            # 手册生成模块
-│       │   ├── archive/           # 材料归档模块
-│       │   ├── prompt/            # Prompt 模板
-│       │   └── schemas/           # 数据模式定义
-│       ├── core/                  # 核心配置
-│       ├── models/                # LLM 模型接入
-│       └── utils/                 # 工具函数
+│   ├── agent/                 # LangGraph Agent 核心
+│   │   ├── planner/           # 需求规划模块
+│   │   ├── code/              # 代码生成模块
+│   │   ├── manual/            # 手册生成模块
+│   │   ├── archive/           # 材料归档模块
+│   │   ├── prompts/           # Prompt 模板
+│   │   └── schemas/           # 数据模式定义
+│   ├── core/                  # 核心配置
+│   ├── utils/                 # 工具函数
+│   └── main.py                # FastAPI 主入口
 ├── static/                        # 静态资源
 │   ├── css/                       # 样式文件
 │   ├── js/                        # 前端脚本
@@ -185,7 +190,7 @@ python run_server.py
 或使用 uvicorn：
 
 ```bash
-uvicorn app.backend.main:app --reload --port 8000
+uvicorn app.main:app --reload --port 8000
 ```
 
 5. **访问应用**

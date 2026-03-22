@@ -838,6 +838,152 @@ const app = createApp({
             }
         };
 
+        const handleStreamEvent = (data, action = null, aiMessageId = null) => {
+            if (data.event === 'msg_chunk') {
+                if (data.data && data.data.content && aiMessageId) {
+                    const msgIndex = messages.value.findIndex(m => m.id === aiMessageId);
+                    if (msgIndex !== -1) {
+                        const currentMsg = messages.value[msgIndex];
+                        if (!currentMsg.toolName) {
+                            currentMsg.content += data.data.content;
+                            currentMsg.displayContent = parseMarkdown(currentMsg.content);
+                            scrollToBottom();
+                        }
+                    }
+                }
+            } else if (data.event === 'html_stream_chunk') {
+                const chunkData = data.data;
+                const phase = chunkData.phase || '';
+                const phaseLabel = chunkData.phase_label || '';
+
+                if (currentStep.value === 4 || (currentCodeGeneratingMessage.value && currentCodeGeneratingMessage.value.selectedStep >= 1)) {
+                    if (chunkData.progress !== undefined) codeGenProgress.value = chunkData.progress;
+                    if (chunkData.frontend_progress !== undefined) codeExtractionFrontendProgress.value = chunkData.frontend_progress;
+                    if (chunkData.backend_progress !== undefined) codeExtractionBackendProgress.value = chunkData.backend_progress;
+                    if (chunkData.merge_progress !== undefined) codeExtractionMergeProgress.value = chunkData.merge_progress;
+                    if (phaseLabel) codeGenPhaseLabel.value = phaseLabel;
+                } else {
+                    if (chunkData.progress !== undefined) htmlGeneratingProgress.value = chunkData.progress;
+                    if (phaseLabel) htmlPhaseLabelLive.value = phaseLabel;
+                }
+
+                // 状态机
+                if (phase === 'framework_done' || phase === 'generation_started') {
+                    if (currentCodeGeneratingMessage.value) {
+                        currentCodeGeneratingMessage.value.steps[0].status = 'completed';
+                        currentCodeGeneratingMessage.value.steps[1].status = 'in-progress';
+                        currentCodeGeneratingMessage.value.selectedStep = 1;
+                    }
+                } else if (phase === 'generation_done') {
+                    if (currentCodeGeneratingMessage.value) {
+                        currentCodeGeneratingMessage.value.steps[1].status = 'completed';
+                        currentCodeGeneratingMessage.value.steps[2].status = 'in-progress';
+                        currentCodeGeneratingMessage.value.selectedStep = 2;
+                    }
+                } else if (phase === 'extracting') {
+                    if (currentCodeGeneratingMessage.value && currentCodeGeneratingMessage.value.selectedStep < 2) {
+                        currentCodeGeneratingMessage.value.steps[1].status = 'completed';
+                        currentCodeGeneratingMessage.value.steps[2].status = 'in-progress';
+                        currentCodeGeneratingMessage.value.selectedStep = 2;
+                    }
+                } else if (phase === 'refining_done') {
+                    if (currentCodeGeneratingMessage.value) {
+                        currentCodeGeneratingMessage.value.steps[2].status = 'completed';
+                        currentCodeGeneratingMessage.value.steps[3].status = 'in-progress';
+                        currentCodeGeneratingMessage.value.selectedStep = 3;
+                    }
+                } else if (phase === 'manual_done') {
+                    if (currentCodeGeneratingMessage.value) {
+                        currentCodeGeneratingMessage.value.steps[2].status = 'completed';
+                        currentCodeGeneratingMessage.value.steps[3].status = 'completed';
+                        currentCodeGeneratingMessage.value.selectedStep = 3;
+                    }
+                    codeGenProgress.value = 100;
+                } else if (phase === 'form_generation_started') {
+                    const newMsgId = addMessage('assistant', '正在为您智能合成软著申报申请表...');
+                    const newMsg = messages.value.find(m => m.id === newMsgId);
+                    if (newMsg) {
+                        newMsg.selectedStep = 0;
+                        newMsg.steps = [
+                            { name: '生成申请表信息', status: 'in-progress', icon: 'fa-table', content: '' },
+                            { name: '完整申请表', status: 'pending', icon: 'fa-file-signature', content: '' }
+                        ];
+                        newMsg.toolName = '申请表生成';
+                        currentApplicationFormMessage.value = newMsg;
+                    }
+                } else if (phase === 'form_generation_done') {
+                    if (currentApplicationFormMessage.value) {
+                        currentApplicationFormMessage.value.steps[0].status = 'completed';
+                        currentApplicationFormMessage.value.steps[1].status = 'in-progress';
+                        currentApplicationFormMessage.value.selectedStep = 1;
+                    }
+                } else if (phase === 'form_generation_final') {
+                    if (currentApplicationFormMessage.value) {
+                        currentApplicationFormMessage.value.steps[0].status = 'completed';
+                        currentApplicationFormMessage.value.steps[1].status = 'completed';
+                        currentApplicationFormMessage.value.selectedStep = 1;
+                        currentApplicationFormMessage.value.content = '软著申请的全部材料已经生成完成，请按需下载。';
+                    }
+                    addMessage('assistant', '恭喜！软件著作权申请材料已经全部生成完成，包括：\n\n1. 软件需求规格说明书（PRD）\n2. 用户手册（带系统截图）\n3. 代码手册（核心代码提取）\n4. 软件著作权登记申请表\n\n您可以根据需要下载这些材料，用于软著申请。');
+                    isLoading.value = false;
+                }
+            } else if (data.event === 'form_chunk' && data.data) {
+                if (currentApplicationFormMessage.value) {
+                    if (!currentApplicationFormMessage.value.steps[0].content) {
+                        currentApplicationFormMessage.value.steps[0].content = '';
+                    }
+                    currentApplicationFormMessage.value.steps[0].content += data.data.content;
+                }
+                applicationFormMd.value += data.data.content;
+                scrollToBottom();
+            } else if (data.event === 'msg_form' && data.data) {
+                const formData = data.data;
+                if (formData.type === 'CODE_PLAN') {
+                    codePlanData.value = formData.content;
+                    showCodePlanDetail.value = true;
+                } else if (formData.type === 'CODE_MANUAL') {
+                    if (currentCodeGeneratingMessage.value) {
+                        currentCodeGeneratingMessage.value.steps[2].status = 'completed';
+                        currentCodeGeneratingMessage.value.steps[3].status = 'completed';
+                        currentCodeGeneratingMessage.value.steps[3].content = formData.content?.readme_content || '项目说明文档已整理完成';
+                        if (formData.file_url) currentCodeGeneratingMessage.value.steps[3].file_url = formData.file_url;
+                        codeManualResult.value = formData.content;
+                        currentCodeGeneratingMessage.value.selectedStep = 3;
+                    }
+                } else if (formData.type === 'ARCHIVE_DONE') {
+                    archiveResult.value = formData.content;
+                    if (!archiveResult.value.code_manual_url) {
+                        archiveResult.value.code_manual_url = '/save/default/materials/code_manual.md';
+                    }
+                    if (currentCodeGeneratingMessage.value) {
+                        currentCodeGeneratingMessage.value.steps[3].status = 'completed';
+                        currentCodeGeneratingMessage.value.selectedStep = 3;
+                    }
+                    isLoading.value = false;
+                } else if (formData.type === 'FORM_DATA') {
+                    applicationFormData.value = formData.content;
+                    if (!archiveResult.value) archiveResult.value = {};
+                    archiveResult.value.application_form_url = formData.file_url;
+                    if (currentApplicationFormMessage.value) {
+                        currentApplicationFormMessage.value.steps[0].status = 'completed';
+                        currentApplicationFormMessage.value.steps[1].status = 'completed';
+                        currentApplicationFormMessage.value.selectedStep = 1;
+                        currentApplicationFormMessage.value.content = '软著申请的全部材料已经生成完成，请按需下载。';
+                    }
+                    isLoading.value = false;
+                }
+            } else if (data.event_type === 'MSG_FINAL') {
+                isLoading.value = false;
+                if (aiMessageId) {
+                    const msgIndex = messages.value.findIndex(m => m.id === aiMessageId);
+                    if (msgIndex !== -1) {
+                        messages.value[msgIndex].isStreaming = false;
+                        messages.value[msgIndex].displayContent = parseMarkdown(messages.value[msgIndex].content);
+                    }
+                }
+            }
+        };
+
         const resetChat = async () => {
             if (confirm('确定要重置对话吗？所有未保存的内容将丢失。')) {
                 await fetch('/api/reset', { method: 'POST' });
@@ -877,12 +1023,45 @@ const app = createApp({
                     })
                 });
 
+                if (!response.body) {
+                    throw new Error('Response body is null');
+                }
+
                 if (response.ok) {
                     if (action === 'ACCEPT') {
                         currentStep.value = 5; // 进入最终阶段
                         addMessage('assistant', '手册内容已确认，正在进行最后的项目完善...');
                     } else {
                         addMessage('assistant', '已提交修改意见，正在为您重新生成手册...');
+                    }
+
+                    const reader = response.body.getReader();
+                    const decoder = new TextDecoder('utf-8');
+                    let buffer = '';
+
+                    while (true) {
+                        const { done, value } = await reader.read();
+                        if (value) {
+                            buffer += decoder.decode(value, { stream: true });
+                        }
+
+                        const sseMessages = buffer.split('\n\n');
+                        buffer = sseMessages.pop();
+
+                        for (const msg of sseMessages) {
+                            if (!msg.startsWith('data:')) continue;
+                            const dataStr = msg.slice(5).trim();
+                            if (!dataStr) continue;
+
+                            try {
+                                const data = JSON.parse(dataStr);
+                                handleStreamEvent(data, action);
+                            } catch (e) {
+                                console.error('Error parsing stream data in submitManual:', e);
+                            }
+                        }
+
+                        if (done) break;
                     }
                 } else {
                     throw new Error('提交失败');
@@ -2451,13 +2630,16 @@ const app = createApp({
             isSubmitting.value = true;
             
             try {
-                // 这里调用 feedback 接口，后端 code_plan_feedback_node 会捕获这个中断后的输出
                 const response = await fetch('/api/prd/feedback', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ action: action, content: '' })
                 });
-                
+
+                if (!response.body) {
+                    throw new Error('Response body is null');
+                }
+
                 if (action === 'APPROVE') {
                     showCodePlanDetail.value = false;
                     // 更新进度气泡：框架完成，进入代码生成
@@ -2466,6 +2648,36 @@ const app = createApp({
                         currentCodeGeneratingMessage.value.steps[1].status = 'in-progress';
                         currentCodeGeneratingMessage.value.selectedStep = 1;
                     }
+                }
+
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder('utf-8');
+                let buffer = '';
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (value) {
+                        buffer += decoder.decode(value, { stream: true });
+                    }
+
+                    const sseMessages = buffer.split('\n\n');
+                    buffer = sseMessages.pop();
+
+                    for (const msg of sseMessages) {
+                        if (!msg.startsWith('data:')) continue;
+                        const dataStr = msg.slice(5).trim();
+                        if (!dataStr) continue;
+
+                        try {
+                            const data = JSON.parse(dataStr);
+                            // 直接复用 sendMessage 的消息处理逻辑，这里是通过 event 分发
+                            handleStreamEvent(data, action);
+                        } catch (e) {
+                            console.error('Error parsing stream data in submitCodePlanFeedback:', e);
+                        }
+                    }
+
+                    if (done) break;
                 }
             } catch (error) {
                 console.error('Failed to submit code plan feedback:', error);

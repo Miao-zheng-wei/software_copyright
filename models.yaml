@@ -14,8 +14,8 @@ aliases:
 providers:
   openai:
     provider_name: openai
-    base_url: https://api.deepseek.com/v1
-    api_key: sk-3a7df3f9f3c3495dbda6bcb1efed8402
+    base_url: 
+    api_key: 
     compatibility_options:
       supported_tool_choice: ["auto", "none", "required", "specific"]
       supported_response_format: ["json_schema", "json_mode"]
@@ -24,8 +24,8 @@ providers:
 
   zhipu:
     provider_name: zhipu
-    base_url: https://open.bigmodel.cn/api/paas/v4/
-    api_key: 416ffb923a32939ea8ef6f0e7379ccb1.YIwH0dqoNaZ65OGn
+    base_url: 
+    api_key: 
     compatibility_options:
       supported_tool_choice: ["auto", "none", "required", "specific"]
       supported_response_format: ["json_mode"]
