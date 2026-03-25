@@ -44,12 +44,21 @@ class AppConfig(ExtensionConfig):
         description="Project root directory"
     )
 
+    SERVER_HOST: str = Field(
+        default="127.0.0.1",
+        description="Host for the local web server"
+    )
+    SERVER_PORT: int = Field(
+        default=28127,
+        description="Port for the local web server"
+    )
+
     AGENT_ALLOWED_MODELS: str = Field(
-        default="deepseek-chat,deepseek-reasoner,glm-4.6",
+        default="gpt-5.4",
         description="Comma-separated list of allowed models for Agent"
     )
     AGENT_DEFAULT_MODEL: str = Field(
-        default="deepseek-chat",
+        default="gpt-5.4",
         description="Default model for Agent"
     )
 
@@ -62,27 +71,27 @@ class AgentConfig(BaseSettings):
     )
 
     coordinator_model: str = Field(
-        default="fast",
+        default="gpt-5.4",
         description="Model key for coordinator"
     )
     planner_model: str = Field(
-        default="reasoning",
+        default="gpt-5.4",
         description="Model key for planner phase"
     )
     prd_model: str = Field(
-        default="fast",
+        default="gpt-5.4",
         description="Model key for PRD generation"
     )
     manual_model: str = Field(
-        default="fast",
+        default="gpt-5.4",
         description="Model key for manual generation"
     )
     code_model: str = Field(
-        default="reasoning",
+        default="gpt-5.4",
         description="Model key for code generation"
     )
     archive_model: str = Field(
-        default="fast",
+        default="gpt-5.4",
         description="Model key for archive generation"
     )
     output_base_dir: str = Field(

@@ -275,6 +275,11 @@ class NetworkErrorHandler(ErrorHandler):
             "api key",
             "authentication",
             "authorization",
+            "stream error",
+            "internal_error",
+            "received from peer",
+            "server error",
+            "upstream",
         ]
         return any(keyword in error_msg for keyword in network_keywords)
 

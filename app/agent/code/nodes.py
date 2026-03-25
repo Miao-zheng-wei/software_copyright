@@ -2,6 +2,7 @@ import json
 import os
 import re
 import asyncio
+import inspect
 from pathlib import Path
 from typing import Literal
 
@@ -15,10 +16,76 @@ from app.agent.code.state import CodeState
 from app.agent.prompts.template import apply_prompt_template
 from app.agent.schemas.enums import EventType, ResumeAction
 from app.core.logger import Logger
-from app.core.llm import get_llm
+from app.core.llm import get_llm, get_retryable_llm
 from app.utils.id_generator import generate_id
 
 logger = Logger(__name__)
+
+
+def _chunk_to_text(chunk) -> str:
+    return chunk.content if hasattr(chunk, "content") else str(chunk)
+
+
+def _is_retryable_stream_error(error: Exception) -> bool:
+    error_msg = str(error).lower()
+    retryable_keywords = [
+        "stream error",
+        "internal_error",
+        "received from peer",
+        "connection",
+        "timeout",
+        "timed out",
+        "network",
+        "server error",
+        "upstream",
+        "rate limit",
+        "serveroverload",
+        "toomanyrequests",
+    ]
+    return any(keyword in error_msg for keyword in retryable_keywords)
+
+
+async def _collect_stream_text_with_retry(
+    llm,
+    messages,
+    *,
+    label: str,
+    max_retries: int = 3,
+    retry_delay: float = 2.0,
+    on_chunk=None,
+) -> str:
+    last_exception = None
+
+    for attempt in range(max_retries + 1):
+        attempt_chunks: list[str] = []
+        try:
+            async for chunk in llm.astream(messages):
+                chunk_text = _chunk_to_text(chunk)
+                if not chunk_text:
+                    continue
+
+                attempt_chunks.append(chunk_text)
+                if on_chunk:
+                    callback_result = on_chunk(chunk_text, attempt)
+                    if inspect.isawaitable(callback_result):
+                        await callback_result
+
+            if attempt > 0:
+                logger.info(f"{label} 在第 {attempt + 1} 次流式尝试后成功")
+            return "".join(attempt_chunks)
+        except Exception as exc:
+            last_exception = exc
+            if attempt >= max_retries or not _is_retryable_stream_error(exc):
+                logger.exception(f"{label} 流式生成失败且不可重试: {exc}")
+                raise
+
+            delay = retry_delay * (attempt + 1)
+            logger.warning(
+                f"{label} 流式生成第 {attempt + 1} 次失败，将在 {delay:.1f}s 后整次重试: {exc}"
+            )
+            await asyncio.sleep(delay)
+
+    raise last_exception
 
 
 async def code_plan_node(
@@ -265,11 +332,9 @@ async def code_generate_node(
         }
         
         file_messages = apply_prompt_template("code-generate-file", file_state, configurable)
-        file_llm = get_llm(configurable.code_model, timeout=300)
-        file_content = ""
-        async for chunk in file_llm.astream(file_messages):
-            if chunk.content:
-                file_content += chunk.content
+        file_llm = get_retryable_llm(configurable.code_model, timeout=300)
+        response = await file_llm.ainvoke(file_messages)
+        file_content = _chunk_to_text(response)
         
         clean_content = file_content.strip()
         if clean_content.startswith("```"):
@@ -449,25 +514,31 @@ async def code_manual_generate_node(
             
             llm = get_llm(configurable.code_model, timeout=600)
             chunk_count = 0
-            current_ext = ""
-            async for chunk in llm.astream(p):
-                if chunk.content:
-                    current_ext += chunk.content
-                    chunk_count += 1
-                    if chunk_count % 20 == 0:
-                        inner_p = min(chunk_count, 99)
-                        writer({
-                            "event": "html_stream_chunk",
-                            "data": {
-                                "msg_id": message_id, # 正确关联 ID
-                                "phase": "extracting",
-                                "phase_label": f"正在提取{label}核心代码 (第{attempts}轮)...",
-                                "progress": (0 if phase == "frontend" else 40) + int(inner_p * 0.4),
-                                "frontend_progress": inner_p if phase == "frontend" else 100,
-                                "backend_progress": inner_p if phase == "backend" else (0 if phase == "frontend" else 100),
-                                "merge_progress": 0
-                            }
-                        })
+
+            def handle_chunk(_chunk_text: str, _retry_attempt: int):
+                nonlocal chunk_count
+                chunk_count += 1
+                if chunk_count % 20 == 0:
+                    inner_p = min(chunk_count, 99)
+                    writer({
+                        "event": "html_stream_chunk",
+                        "data": {
+                            "msg_id": message_id, # 正确关联 ID
+                            "phase": "extracting",
+                            "phase_label": f"正在提取{label}核心代码 (第{attempts}轮)...",
+                            "progress": (0 if phase == "frontend" else 40) + int(inner_p * 0.4),
+                            "frontend_progress": inner_p if phase == "frontend" else 100,
+                            "backend_progress": inner_p if phase == "backend" else (0 if phase == "frontend" else 100),
+                            "merge_progress": 0
+                        }
+                    })
+
+            current_ext = await _collect_stream_text_with_retry(
+                llm,
+                p,
+                label=f"{label}核心代码提取",
+                on_chunk=handle_chunk,
+            )
             extracted += "\n" + current_ext
         return clean_text(extracted)
 

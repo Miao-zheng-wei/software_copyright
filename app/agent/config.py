@@ -41,32 +41,32 @@ class AgentConfig(BaseSettings):
     )
 
     coordinator_model: str = Field(
-        default="fast",
+        default="gpt-5.4",
         description="Unified model key for coordinator"
     )
 
     planner_model: str = Field(
-        default="reasoning",
+        default="gpt-5.4",
         description="Model key for planner phase"
     )
 
     prd_model: str = Field(
-        default="fast",
+        default="gpt-5.4",
         description="Model key for PRD generation"
     )
 
     manual_model: str = Field(
-        default="fast",
+        default="gpt-5.4",
         description="Model key for manual generation"
     )
 
     code_model: str = Field(
-        default="reasoning",
+        default="gpt-5.4",
         description="Model key for code generation"
     )
 
     archive_model: str = Field(
-        default="fast",
+        default="gpt-5.4",
         description="Model key for archive generation"
     )
 

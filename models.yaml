@@ -4,57 +4,27 @@
 
 # Model aliases for different use cases
 aliases:
-  # 轻量快速模型，适合对 latency/成本 敏感的场景
-  fast: deepseek-chat
-  think: deepseek-reasoner
-  reasoning: deepseek-reasoner
+  # 兼容现有工作流中的模型别名，统一指向 gpt-5.4
+  fast: gpt-5.4
+  think: gpt-5.4
+  reasoning: gpt-5.4
 
 
 # Provider configurations for langchain-dev-utils registration
 providers:
   openai:
     provider_name: openai
-    base_url: 
-    api_key: 
+    base_url: http://localhost:8317/v1
+    api_key: "123456"
     compatibility_options:
       supported_tool_choice: ["auto", "none", "required", "specific"]
       supported_response_format: ["json_schema", "json_mode"]
       reasoning_keep_policy: "never"
       include_usage: True
 
-  zhipu:
-    provider_name: zhipu
-    base_url: 
-    api_key: 
-    compatibility_options:
-      supported_tool_choice: ["auto", "none", "required", "specific"]
-      supported_response_format: ["json_mode"]
-      reasoning_keep_policy: "never"
-      include_usage: True
-
 # Individual model configurations
 models:
-  GLM-4.7:
-    provider_name: zhipu
-    model: GLM-4.7
-    max_tokens: 8192
-
-  glm-4.5-air:
-    provider_name: zhipu
-    model: glm-4.5-air
-    max_tokens: 8192
-
-  deepseek-chat:
+  gpt-5.4:
     provider_name: openai
-    model: deepseek-chat
-    max_tokens: 8192
-
-  DeepSeek-V3.2-Fast:
-    provider_name: openai
-    model: DeepSeek-V3.2-Fast
+    model: gpt-5.4
     max_tokens: 128000
-
-  reasoning:
-    provider_name: openai
-    model: deepseek-reasoner
-    max_tokens: 8192

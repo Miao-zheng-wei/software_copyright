@@ -64,6 +64,55 @@ class LLMConfig(BaseModel):
         }
 
 
+def _normalize_text_value(value: Any, default: str = "") -> str:
+    if value is None:
+        return default
+    if isinstance(value, str):
+        return value
+    return str(value)
+
+
+def _normalize_provider_config(provider_name: str, provider_config: dict[str, Any]) -> dict[str, Any]:
+    normalized_config = dict(provider_config)
+    normalized_config.setdefault("provider_name", provider_name)
+
+    for field_name in ("provider_name", "chat_model", "base_url", "api_key"):
+        if field_name in normalized_config:
+            normalized_config[field_name] = _normalize_text_value(normalized_config[field_name])
+
+    normalized_config.setdefault("base_url", "")
+    normalized_config.setdefault("api_key", "")
+    return normalized_config
+
+
+def _normalize_model_config(
+    model_name: str,
+    model_config: dict[str, Any],
+    providers: Dict[str, LLMProviderConfig],
+) -> dict[str, Any]:
+    normalized_config = dict(model_config)
+    normalized_config.setdefault("model", model_name)
+
+    for field_name in ("provider_name", "model", "model_provider", "base_url", "api_key"):
+        if field_name in normalized_config:
+            normalized_config[field_name] = _normalize_text_value(normalized_config[field_name])
+
+    model_provider_name = normalized_config.get("provider_name")
+    if not normalized_config.get("base_url") and model_provider_name in providers:
+        normalized_config["base_url"] = providers[model_provider_name].base_url
+
+    if not normalized_config.get("api_key"):
+        if model_provider_name and model_provider_name in providers:
+            normalized_config["api_key"] = providers[model_provider_name].api_key
+        else:
+            raise ValueError(
+                f"Model {normalized_config.get('model', model_name)} has no API key and provider "
+                f"{model_provider_name} is not found or has no API key"
+            )
+
+    return normalized_config
+
+
 def _load_model_config() -> tuple[Dict[str, LLMConfig], Dict[str, str], Dict[str, LLMProviderConfig]]:
     config_path = Path(app_config.MODEL_CONFIG_YAML_PATH)
 
@@ -84,19 +133,16 @@ def _load_model_config() -> tuple[Dict[str, LLMConfig], Dict[str, str], Dict[str
 
     providers = {}
     for provider_name, provider_config in config_data.get("providers", {}).items():
-        providers[provider_name] = LLMProviderConfig(**provider_config)
+        providers[provider_name] = LLMProviderConfig(
+            **_normalize_provider_config(provider_name, provider_config)
+        )
 
     models = {}
     for model_name, model_config in config_data.get("models", {}).items():
-        model_provider_name = model_config.get("provider_name")
-        if not model_config.get("api_key"):
-            if model_provider_name and model_provider_name in providers:
-                model_config["api_key"] = providers[model_provider_name].api_key
-            else:
-                raise ValueError(f"Model {model_config.get('model', model_name)} has no API key and provider {model_provider_name} is not found or has no API key")
-        models[model_name] = LLMConfig(**model_config)
+        normalized_model_config = _normalize_model_config(model_name, model_config, providers)
+        models[model_name] = LLMConfig(**normalized_model_config)
         logger.debug(f"model name: {model_name}")
-        logger.debug(f"model_config: {model_config}")
+        logger.debug(f"model_config: {normalized_model_config}")
     logger.info(f"Loading {len(models)} models")
 
     aliases = config_data.get("aliases", {})
@@ -108,6 +154,12 @@ def _register_model_providers(providers: Dict[str, LLMProviderConfig]) -> None:
     providers_list = []
 
     for provider_name, config in providers.items():
+        if not config.base_url:
+            logger.warning(
+                f"Skipping provider {provider_name} registration because base_url is empty"
+            )
+            continue
+
         provider_env_key = f"{config.provider_name.upper()}_API_KEY"
         os.environ[provider_env_key] = config.api_key
 
@@ -134,14 +186,21 @@ def _register_model_providers(providers: Dict[str, LLMProviderConfig]) -> None:
 
 _models, _model_aliases, _providers = _load_model_config()
 _register_model_providers(_providers)
+_model_name_to_key = {config.model: model_key for model_key, config in _models.items()}
 
 
 def _resolve_model(model_or_key: str) -> str:
     if model_or_key in _models:
         return model_or_key
+    if model_or_key in _model_name_to_key:
+        return _model_name_to_key[model_or_key]
     if model_or_key in _model_aliases:
-        return _model_aliases[model_or_key]
-    raise KeyError(f"Unknown model key or name: {model_or_key}")
+        alias_target = _model_aliases[model_or_key]
+        if alias_target in _models:
+            return alias_target
+        if alias_target in _model_name_to_key:
+            return _model_name_to_key[alias_target]
+    raise KeyError(f"Unknown model key, alias, or model name: {model_or_key}")
 
 
 def get_llm(model: str, **kwargs) -> BaseChatModel:
@@ -194,26 +253,19 @@ agent_default_model = app_config.AGENT_DEFAULT_MODEL
 
 
 def get_agent_available_models() -> list[str]:
-    model_list = set()
-
-    for model_name in agent_allowed_models:
-        if model_name in _model_aliases:
-            actual_model = _model_aliases[model_name]
-            model_list.add(actual_model)
-        elif model_name in _models:
-            model_list.add(model_name)
-    model_list = list(model_list)
-    return model_list
+    return [model_name for model_name in agent_allowed_models if validate_agent_model_available(model_name)]
 
 
 def validate_agent_model_available(model: str) -> bool:
-    if model not in agent_allowed_models:
+    try:
+        resolved_model = _resolve_model(model)
+    except KeyError:
         return False
 
-    if model not in _models and model not in _model_aliases:
-        return False
+    if model in agent_allowed_models:
+        return True
 
-    return True
+    return resolved_model in agent_allowed_models or _models[resolved_model].model in agent_allowed_models
 
 
-get_llm("fast")
+get_llm(agent_default_model)

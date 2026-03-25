@@ -2,17 +2,51 @@ const { createApp, ref, onMounted, watch } = Vue;
 
 const app = createApp({
     setup() {
-        const messages = ref([
-            {
-                id: 1,
-                role: 'assistant',
-                content: '你好！我是软件版权智能体，可以帮助您处理软件版权相关的需求。请描述您的软件功能和需求，我将为您生成完整的软著申请材料。',
-                displayContent: '你好！我是软件版权智能体，可以帮助您处理软件版权相关的需求。请描述您的软件功能和需求，我将为您生成完整的软著申请材料。',
-                isStreaming: false
+        const DEFAULT_ASSISTANT_MESSAGE = '你好！我是软件版权智能体，可以帮助您处理软件版权相关的需求。请描述您的软件功能和需求，我将为您生成完整的软著申请材料。';
+        const STORAGE_NAMESPACE = 'softwareCopyright';
+        const STORAGE_VERSION = 1;
+        const CURRENT_SESSION_KEY = `${STORAGE_NAMESPACE}.currentSessionId`;
+        const LAST_SNAPSHOT_KEY = `${STORAGE_NAMESPACE}.lastSnapshot`;
+
+        const createWelcomeMessage = () => ({
+            id: 1,
+            role: 'assistant',
+            content: DEFAULT_ASSISTANT_MESSAGE,
+            displayContent: DEFAULT_ASSISTANT_MESSAGE,
+            isStreaming: false
+        });
+
+        const createInitialMessages = () => [createWelcomeMessage()];
+        const createSessionId = () => `session_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+        const getSessionSnapshotKey = (value) => `${STORAGE_NAMESPACE}.snapshot.${value}`;
+
+        const readStorageValue = (key) => {
+            try {
+                return window.localStorage.getItem(key);
+            } catch (error) {
+                console.warn('读取本地存储失败:', error);
+                return null;
             }
-        ]);
+        };
+
+        const writeStorageValue = (key, value) => {
+            try {
+                if (value === null || value === undefined) {
+                    window.localStorage.removeItem(key);
+                } else {
+                    window.localStorage.setItem(key, value);
+                }
+            } catch (error) {
+                console.warn('写入本地存储失败:', error);
+            }
+        };
+
+        const sessionId = ref(readStorageValue(CURRENT_SESSION_KEY) || createSessionId());
+        writeStorageValue(CURRENT_SESSION_KEY, sessionId.value);
+
+        const messages = ref(createInitialMessages());
         const inputText = ref('');
-        const selectedModel = ref('deepseek-chat');
+        const selectedModel = ref('gpt-5.4');
         const isLoading = ref(false);
         const currentStep = ref(1);
 
@@ -30,6 +64,15 @@ const app = createApp({
 
         // 历史记录相关
         const historyRecords = ref([]);
+        const resumeStatus = ref({
+            hasCheckpoint: false,
+            canContinue: false,
+            waitingForInput: false,
+            nextNodes: [],
+            currentNode: '',
+            currentLabel: ''
+        });
+        const isResumingTask = ref(false);
 
         // 需求确认相关
         const showRequirementConfirm = ref(false);
@@ -141,6 +184,658 @@ const app = createApp({
         const messageId = ref(2);
         const userScrolledMap = {}; // 存储每个容器的滚动状态
         const lastScrollTopMap = {}; // 存储每个容器的上次滚动位置
+        const isRestoringSession = ref(false);
+        let persistenceTimer = null;
+        let persistenceQueued = false;
+        let lastSavedSnapshot = '';
+
+        const persistedStateRefs = {
+            messages,
+            inputText,
+            selectedModel,
+            currentStep,
+            currentToolName,
+            showRequirementConfirm,
+            editRequirement,
+            originalRequirement,
+            requirementViewMode,
+            showReadonlyRequirement,
+            readonlyRequirementContent,
+            requirementConfirmed,
+            requirementGenerationComplete,
+            showCoordinateMessage,
+            coordinateMessageContent,
+            showPrdFeedback,
+            showPrdEdit,
+            prdContent,
+            prdFeedback,
+            showPrdCompare,
+            originalPrd,
+            rewritePrd,
+            prdRegenerateComplete,
+            prdGenerateComplete,
+            waitingForNewPrd,
+            prdMessageId,
+            showManualFeedback,
+            showManualEdit,
+            manualEditMode,
+            manualContent,
+            manualFeedback,
+            showManualConfirm,
+            manualViewMode,
+            manualTab,
+            manualActiveTab,
+            staticHtml,
+            showHtmlPreview,
+            htmlFileId,
+            htmlGeneratingProgress,
+            htmlGenerateComplete,
+            codeGenProgress,
+            codeGenPhaseLabel,
+            codeGenFileStatus,
+            codeManualResult,
+            archiveResult,
+            applicationFormData,
+            applicationFormMd,
+            codeExtractionFrontendProgress,
+            codeExtractionBackendProgress,
+            codeExtractionMergeProgress,
+            showImageUpload,
+            imageMaskCount,
+            waitingForNewManual,
+            showPrdDetail,
+            showManualDetail,
+            showManualVersionSelect,
+            selectedManualVersion,
+            originalManualContent,
+            newManualContent,
+            imgDescriptions,
+            newImgDescriptions,
+            originalImgDescriptions,
+            htmlPlanData,
+            htmlStepsCompleted,
+            htmlStepsCurrent,
+            htmlPhaseLabelLive,
+            showPlanDetail,
+            showStepsDetail,
+            showCodePlanDetail,
+            codePlanData,
+            codeGenPlanData,
+            selectedCodePlanTab,
+            showFileUpload
+        };
+
+        const cloneSerializable = (value) => {
+            if (value === undefined) {
+                return undefined;
+            }
+            return JSON.parse(JSON.stringify(value));
+        };
+
+        const getNextMessageId = (messagesList) => {
+            const maxId = (messagesList || []).reduce((max, msg) => {
+                const currentId = Number(msg && msg.id);
+                return Number.isFinite(currentId) ? Math.max(max, currentId) : max;
+            }, 1);
+            return maxId + 1;
+        };
+
+        const formatHistoryTime = (value) => {
+            if (!value) {
+                return '';
+            }
+
+            const date = new Date(value);
+            if (Number.isNaN(date.getTime())) {
+                return value;
+            }
+
+            return new Intl.DateTimeFormat('zh-CN', {
+                month: '2-digit',
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit'
+            }).format(date);
+        };
+
+        const buildSessionTitle = (messagesList = messages.value) => {
+            const firstUserMessage = (messagesList || []).find((msg) => msg && msg.role === 'user' && msg.content);
+            if (!firstUserMessage) {
+                return '未命名会话';
+            }
+
+            return String(firstUserMessage.content).replace(/\s+/g, ' ').trim().slice(0, 40) || '未命名会话';
+        };
+
+        const getSessionMaterialUrl = (filename) => `/save/${sessionId.value}/materials/${filename}`;
+
+        const updateResumeStatus = (status) => {
+            resumeStatus.value = {
+                hasCheckpoint: Boolean(status?.has_checkpoint),
+                canContinue: Boolean(status?.can_continue),
+                waitingForInput: Boolean(status?.waiting_for_input),
+                nextNodes: Array.isArray(status?.next_nodes) ? status.next_nodes : [],
+                currentNode: status?.current_node || '',
+                currentLabel: status?.current_label || ''
+            };
+        };
+
+        const buildApiUrl = (path, query = {}) => {
+            const url = new URL(path, window.location.origin);
+            const effectiveSessionId = query.session_id !== undefined ? query.session_id : sessionId.value;
+
+            if (effectiveSessionId) {
+                url.searchParams.set('session_id', effectiveSessionId);
+            }
+
+            Object.entries(query).forEach(([key, value]) => {
+                if (key === 'session_id') {
+                    return;
+                }
+                if (value !== undefined && value !== null && value !== '') {
+                    url.searchParams.set(key, value);
+                }
+            });
+
+            return `${url.pathname}${url.search}`;
+        };
+
+        const fetchWithSession = (path, options = {}, query = {}) => fetch(buildApiUrl(path, query), options);
+
+        const buildDefaultSnapshot = (currentSessionId = sessionId.value) => ({
+            version: STORAGE_VERSION,
+            sessionId: currentSessionId,
+            messages: createInitialMessages(),
+            inputText: '',
+            selectedModel: 'gpt-5.4',
+            currentStep: 1,
+            currentToolName: '',
+            showRequirementConfirm: false,
+            editRequirement: '',
+            originalRequirement: '',
+            requirementViewMode: 'preview',
+            showReadonlyRequirement: false,
+            readonlyRequirementContent: '',
+            requirementConfirmed: false,
+            requirementGenerationComplete: false,
+            showCoordinateMessage: false,
+            coordinateMessageContent: '',
+            showPrdFeedback: false,
+            showPrdEdit: false,
+            prdContent: '',
+            prdFeedback: '',
+            showPrdCompare: false,
+            originalPrd: '',
+            rewritePrd: '',
+            prdRegenerateComplete: false,
+            prdGenerateComplete: false,
+            waitingForNewPrd: false,
+            prdMessageId: null,
+            showManualFeedback: false,
+            showManualEdit: false,
+            manualEditMode: '',
+            manualContent: '',
+            manualFeedback: '',
+            showManualConfirm: false,
+            manualViewMode: 'preview',
+            manualTab: 'text',
+            manualActiveTab: 'content',
+            staticHtml: '',
+            showHtmlPreview: false,
+            htmlFileId: '',
+            htmlGeneratingProgress: 0,
+            htmlGenerateComplete: false,
+            codeGenProgress: 0,
+            codeGenPhaseLabel: '',
+            codeGenFileStatus: { frontend: {}, backend: {} },
+            codeManualResult: null,
+            archiveResult: null,
+            applicationFormData: null,
+            applicationFormMd: '',
+            codeExtractionFrontendProgress: 0,
+            codeExtractionBackendProgress: 0,
+            codeExtractionMergeProgress: 0,
+            showImageUpload: false,
+            manualImages: {},
+            imageMaskCount: 0,
+            waitingForNewManual: false,
+            showPrdDetail: false,
+            showManualDetail: false,
+            showManualVersionSelect: false,
+            selectedManualVersion: 'new',
+            originalManualContent: '',
+            newManualContent: '',
+            imgDescriptions: [],
+            newImgDescriptions: [],
+            originalImgDescriptions: [],
+            htmlPlanData: null,
+            htmlStepsCompleted: 0,
+            htmlStepsCurrent: -1,
+            htmlPhaseLabelLive: '',
+            showPlanDetail: false,
+            showStepsDetail: true,
+            showCodePlanDetail: false,
+            codePlanData: null,
+            codeGenPlanData: null,
+            selectedCodePlanTab: 0,
+            showFileUpload: false,
+            currentPrdConfirmedMessageId: null,
+            currentPrdDetailMessageId: null,
+            currentCodeGeneratingMessageId: null,
+            currentApplicationFormMessageId: null
+        });
+
+        const serializeManualImages = () => {
+            const serialized = {};
+            Object.entries(manualImages.value || {}).forEach(([key, value]) => {
+                if (typeof value === 'string' && value) {
+                    serialized[key] = value;
+                }
+            });
+            return serialized;
+        };
+
+        const buildBackendState = (snapshot) => ({
+            messages: (snapshot.messages || []).map((msg) => ({
+                role: msg.role,
+                content: msg.content
+            })),
+            software_requirement: snapshot.editRequirement || snapshot.originalRequirement || '',
+            prd_content: snapshot.prdContent || '',
+            task_plan: snapshot.codePlanData || snapshot.htmlPlanData || null,
+            waiting_for_feedback: Boolean(
+                snapshot.showRequirementConfirm || snapshot.showPrdFeedback || snapshot.showManualConfirm
+            ),
+            state: {
+                current_step: snapshot.currentStep || 1
+            }
+        });
+
+        const buildSessionSnapshot = () => {
+            const snapshot = buildDefaultSnapshot(sessionId.value);
+            Object.entries(persistedStateRefs).forEach(([key, stateRef]) => {
+                snapshot[key] = cloneSerializable(stateRef.value);
+            });
+
+            snapshot.version = STORAGE_VERSION;
+            snapshot.sessionId = sessionId.value;
+            snapshot.manualImages = serializeManualImages();
+            snapshot.currentPrdConfirmedMessageId = currentPrdConfirmedMessage.value?.id ?? null;
+            snapshot.currentPrdDetailMessageId = currentPrdDetailMessage.value?.id ?? null;
+            snapshot.currentCodeGeneratingMessageId = currentCodeGeneratingMessage.value?.id ?? null;
+            snapshot.currentApplicationFormMessageId = currentApplicationFormMessage.value?.id ?? null;
+            return snapshot;
+        };
+
+        const persistSnapshotLocally = (snapshot) => {
+            const serialized = JSON.stringify(snapshot);
+            writeStorageValue(LAST_SNAPSHOT_KEY, serialized);
+            writeStorageValue(getSessionSnapshotKey(snapshot.sessionId), serialized);
+        };
+
+        const removeStoredSnapshot = (targetSessionId) => {
+            if (!targetSessionId) {
+                return;
+            }
+
+            writeStorageValue(getSessionSnapshotKey(targetSessionId), null);
+
+            const lastSnapshotRaw = readStorageValue(LAST_SNAPSHOT_KEY);
+            if (!lastSnapshotRaw) {
+                return;
+            }
+
+            try {
+                const parsed = JSON.parse(lastSnapshotRaw);
+                if (parsed?.sessionId === targetSessionId) {
+                    writeStorageValue(LAST_SNAPSHOT_KEY, null);
+                }
+            } catch (error) {
+                console.warn('清理本地快照失败:', error);
+            }
+        };
+
+        const readStoredSnapshot = (targetSessionId = sessionId.value) => {
+            const keys = [];
+            if (targetSessionId) {
+                keys.push(getSessionSnapshotKey(targetSessionId));
+            }
+            keys.push(LAST_SNAPSHOT_KEY);
+
+            for (const key of keys) {
+                const rawValue = readStorageValue(key);
+                if (!rawValue) {
+                    continue;
+                }
+
+                try {
+                    const parsed = JSON.parse(rawValue);
+                    if (parsed && typeof parsed === 'object') {
+                        return parsed;
+                    }
+                } catch (error) {
+                    console.warn('解析本地快照失败:', error);
+                }
+            }
+
+            return null;
+        };
+
+        const normalizeMessageForDisplay = (message) => {
+            const normalized = {
+                ...message,
+                isStreaming: false
+            };
+
+            if (normalized.role === 'assistant' && !normalized.toolName) {
+                normalized.displayContent = normalized.displayContent || parseMarkdown(normalized.content || '');
+            }
+
+            return normalized;
+        };
+
+        const applySessionSnapshot = (snapshot) => {
+            const merged = {
+                ...buildDefaultSnapshot(snapshot?.sessionId || sessionId.value),
+                ...(snapshot || {})
+            };
+
+            isRestoringSession.value = true;
+            sessionId.value = merged.sessionId || createSessionId();
+            writeStorageValue(CURRENT_SESSION_KEY, sessionId.value);
+            updateResumeStatus({});
+
+            Object.entries(persistedStateRefs).forEach(([key, stateRef]) => {
+                stateRef.value = cloneSerializable(merged[key]);
+            });
+
+            messages.value = Array.isArray(merged.messages) && merged.messages.length
+                ? merged.messages.map(normalizeMessageForDisplay)
+                : createInitialMessages();
+            manualImages.value = merged.manualImages && typeof merged.manualImages === 'object'
+                ? cloneSerializable(merged.manualImages)
+                : {};
+
+            const messageMap = new Map(messages.value.map((msg) => [msg.id, msg]));
+            currentPrdConfirmedMessage.value = messageMap.get(merged.currentPrdConfirmedMessageId) || null;
+            currentPrdDetailMessage.value = messageMap.get(merged.currentPrdDetailMessageId) || null;
+            currentCodeGeneratingMessage.value = messageMap.get(merged.currentCodeGeneratingMessageId) || null;
+            currentApplicationFormMessage.value = messageMap.get(merged.currentApplicationFormMessageId) || null;
+
+            showPrdDetail.value = Boolean(showPrdDetail.value && currentPrdDetailMessage.value);
+            showManualDetail.value = Boolean(showManualDetail.value && currentPrdDetailMessage.value);
+            showCodePlanDetail.value = Boolean(showCodePlanDetail.value && currentCodeGeneratingMessage.value);
+
+            selectedModel.value = 'gpt-5.4';
+            messageId.value = getNextMessageId(messages.value);
+            isLoading.value = false;
+            isSubmitting.value = false;
+            isPrdSubmitting.value = false;
+            prdRegenerating.value = Boolean(merged.waitingForNewPrd && merged.showPrdCompare);
+            isManualSubmitting.value = false;
+            manualRegenerating.value = Boolean(merged.waitingForNewManual);
+            htmlRegenerating.value = Boolean(
+                currentPrdDetailMessage.value?.selectedStep === 1
+                && currentPrdDetailMessage.value?.steps?.[1]?.status === 'in-progress'
+            );
+            htmlGenerating.value = htmlRegenerating.value;
+            dragOver.value = false;
+            uploadedFiles.value = [];
+
+            const appliedSnapshot = buildSessionSnapshot();
+            lastSavedSnapshot = JSON.stringify(appliedSnapshot);
+            persistSnapshotLocally(appliedSnapshot);
+
+            setTimeout(() => {
+                isRestoringSession.value = false;
+                scrollToBottom();
+            }, 0);
+        };
+
+        const refreshHistoryRecords = async () => {
+            try {
+                const response = await fetch('/api/history');
+                if (!response.ok) {
+                    throw new Error('加载历史记录失败');
+                }
+
+                const data = await response.json();
+                historyRecords.value = (data.records || []).map((item) => ({
+                    sessionId: item.session_id,
+                    title: item.title || '未命名会话',
+                    time: formatHistoryTime(item.updated_at),
+                    updatedAt: item.updated_at,
+                    currentStep: item.current_step || 1,
+                    titleLocked: Boolean(item.title_locked)
+                }));
+            } catch (error) {
+                console.error('加载历史记录失败:', error);
+            }
+        };
+
+        const persistSessionSnapshot = async ({ force = false, notify = false } = {}) => {
+            if (!sessionId.value || isRestoringSession.value) {
+                return;
+            }
+
+            const snapshot = buildSessionSnapshot();
+            const serialized = JSON.stringify(snapshot);
+            persistSnapshotLocally(snapshot);
+
+            if (!force && serialized === lastSavedSnapshot) {
+                return;
+            }
+
+            try {
+                const response = await fetch('/api/session/save', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        session_id: sessionId.value,
+                        title: buildSessionTitle(snapshot.messages),
+                        snapshot,
+                        backend_state: buildBackendState(snapshot)
+                    })
+                });
+
+                if (!response.ok) {
+                    throw new Error('保存失败');
+                }
+
+                lastSavedSnapshot = serialized;
+                await refreshHistoryRecords();
+
+                if (notify) {
+                    addMessage('assistant', '当前会话已保存到历史记录。');
+                }
+            } catch (error) {
+                console.error('保存会话失败:', error);
+                if (notify) {
+                    addMessage('assistant', `保存失败: ${error.message}`);
+                }
+            }
+        };
+
+        const scheduleSessionPersistence = (delay = 800) => {
+            if (isRestoringSession.value) {
+                return;
+            }
+
+            if (persistenceTimer) {
+                persistenceQueued = true;
+                return;
+            }
+
+            persistenceTimer = setTimeout(async () => {
+                persistenceTimer = null;
+                await persistSessionSnapshot();
+                if (persistenceQueued) {
+                    persistenceQueued = false;
+                    scheduleSessionPersistence(delay);
+                }
+            }, delay);
+        };
+
+        const restorePersistedSession = async () => {
+            let restored = false;
+            const localSnapshot = readStoredSnapshot(sessionId.value);
+
+            if (localSnapshot) {
+                applySessionSnapshot(localSnapshot);
+                restored = true;
+            } else {
+                try {
+                    const response = await fetch(`/api/session/${encodeURIComponent(sessionId.value)}`);
+                    if (response.ok) {
+                        const data = await response.json();
+                        applySessionSnapshot({
+                            ...(data.snapshot || {}),
+                            sessionId: data.session_id || sessionId.value
+                        });
+                        restored = true;
+                    }
+                } catch (error) {
+                    console.error('恢复会话失败:', error);
+                }
+            }
+
+            await refreshHistoryRecords();
+            await fetchResumeStatus(sessionId.value);
+
+            if (!restored) {
+                lastSavedSnapshot = JSON.stringify(buildSessionSnapshot());
+            }
+        };
+
+        const fetchResumeStatus = async (targetSessionId = sessionId.value) => {
+            try {
+                const response = await fetch(`/api/session/${encodeURIComponent(targetSessionId)}/resume-status`);
+                if (!response.ok) {
+                    throw new Error('获取续跑状态失败');
+                }
+
+                const data = await response.json();
+                if (targetSessionId === sessionId.value) {
+                    updateResumeStatus(data);
+                }
+                return data;
+            } catch (error) {
+                console.error('获取续跑状态失败:', error);
+                if (targetSessionId === sessionId.value) {
+                    updateResumeStatus({});
+                }
+                return null;
+            }
+        };
+
+        const createContinuationMessage = () => {
+            const aiMessageId = messageId.value++;
+            messages.value.push({
+                id: aiMessageId,
+                role: 'assistant',
+                content: '',
+                displayContent: '',
+                isStreaming: true,
+                toolName: ''
+            });
+            scrollToBottom();
+            return aiMessageId;
+        };
+
+        const continueSessionTask = async ({ targetSessionId = sessionId.value, auto = false } = {}) => {
+            if (isResumingTask.value) {
+                return false;
+            }
+
+            const status = await fetchResumeStatus(targetSessionId);
+            if (!status) {
+                return false;
+            }
+
+            if (status.waiting_for_input) {
+                if (!auto) {
+                    addMessage('assistant', '当前任务停在待确认步骤，直接在页面继续填写或确认即可。');
+                }
+                return false;
+            }
+
+            if (!status.can_continue) {
+                if (!auto) {
+                    addMessage('assistant', '当前没有可继续执行的未完成任务。');
+                }
+                return false;
+            }
+
+            isResumingTask.value = true;
+            isLoading.value = true;
+            const aiMessageId = createContinuationMessage();
+
+            try {
+                const response = await fetchWithSession('/api/session/continue', {
+                    method: 'POST'
+                }, { session_id: targetSessionId });
+
+                if (!response.ok || !response.body) {
+                    throw new Error('继续任务失败');
+                }
+
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder('utf-8');
+                let buffer = '';
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (value) {
+                        buffer += decoder.decode(value, { stream: true });
+                    }
+
+                    const sseMessages = buffer.split('\n\n');
+                    buffer = sseMessages.pop();
+
+                    for (const msg of sseMessages) {
+                        if (!msg.startsWith('data:')) continue;
+                        const dataStr = msg.slice(5).trim();
+                        if (!dataStr) continue;
+
+                        try {
+                            const data = JSON.parse(dataStr);
+                            handleStreamEvent(data, 'CONTINUE', aiMessageId);
+                        } catch (error) {
+                            console.error('继续任务时解析流事件失败:', error);
+                        }
+                    }
+
+                    if (done) break;
+                }
+
+                const msgIndex = messages.value.findIndex((msg) => msg.id === aiMessageId);
+                if (msgIndex !== -1 && !messages.value[msgIndex].content && !messages.value[msgIndex].toolName) {
+                    messages.value.splice(msgIndex, 1);
+                }
+            } catch (error) {
+                const msgIndex = messages.value.findIndex((msg) => msg.id === aiMessageId);
+                if (msgIndex !== -1 && !messages.value[msgIndex].content) {
+                    messages.value.splice(msgIndex, 1);
+                }
+                addMessage('assistant', `继续任务失败: ${error.message}`);
+                return false;
+            } finally {
+                isResumingTask.value = false;
+                isLoading.value = false;
+                await fetchResumeStatus(targetSessionId);
+            }
+
+            return true;
+        };
+
+        window.addEventListener('beforeunload', () => {
+            if (!sessionId.value || isRestoringSession.value) {
+                return;
+            }
+            persistSnapshotLocally(buildSessionSnapshot());
+        });
 
         const scrollToBottom = (containerId = 'chat-container') => {
             const container = document.getElementById(containerId);
@@ -303,7 +998,7 @@ const app = createApp({
 
             try {
                 // 2. 调用后端
-                const response = await fetch('/api/prd/feedback', {
+                const response = await fetchWithSession('/api/prd/feedback', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ action: 'ACCEPT', content: '' })
@@ -400,7 +1095,7 @@ const app = createApp({
             scrollToBottom();
 
             try {
-                const response = await fetch('/api/chat', {
+                const response = await fetchWithSession('/api/chat', {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json'
@@ -838,165 +1533,667 @@ const app = createApp({
             }
         };
 
+        const getMessageById = (id) => messages.value.find((msg) => msg.id === id) || null;
+
+        const findLatestMessage = (predicate) => {
+            for (let index = messages.value.length - 1; index >= 0; index -= 1) {
+                const candidate = messages.value[index];
+                if (predicate(candidate)) {
+                    return candidate;
+                }
+            }
+            return null;
+        };
+
+        const ensurePrdWorkflowMessage = (fallbackMessageId = null) => {
+            let msg = currentPrdConfirmedMessage.value;
+            if (!msg?.steps?.length) {
+                msg = findLatestMessage((candidate) => candidate?.originalToolName === 'prd_confirmed' && Array.isArray(candidate.steps));
+            }
+            if (!msg && fallbackMessageId !== null) {
+                const fallbackMsg = getMessageById(fallbackMessageId);
+                if (fallbackMsg?.steps?.length) {
+                    msg = fallbackMsg;
+                }
+            }
+            if (msg) {
+                currentPrdConfirmedMessage.value = msg;
+            }
+            return msg;
+        };
+
+        const updatePrdWorkflowMessages = (mutator) => {
+            const touched = new Set();
+            [currentPrdConfirmedMessage.value, currentPrdDetailMessage.value].forEach((msg) => {
+                if (!msg?.id || touched.has(msg.id)) {
+                    return;
+                }
+                touched.add(msg.id);
+                mutator(msg);
+            });
+        };
+
+        const ensureCodeWorkflowMessage = (fallbackMessageId = null, createFromFallback = false) => {
+            let msg = currentCodeGeneratingMessage.value;
+            if (!msg?.steps?.length) {
+                msg = findLatestMessage((candidate) => candidate?.originalToolName === 'code_generation_started' && Array.isArray(candidate.steps));
+            }
+
+            if (!msg && createFromFallback && fallbackMessageId !== null) {
+                const fallbackMsg = getMessageById(fallbackMessageId);
+                if (fallbackMsg) {
+                    fallbackMsg.toolName = fallbackMsg.toolName || '代码文档生成';
+                    fallbackMsg.originalToolName = fallbackMsg.originalToolName || 'code_generation_started';
+                    fallbackMsg.steps = [
+                        { name: '生成项目框架', status: 'in-progress', icon: 'fa-folder-tree', content: '' },
+                        { name: '生成核心源码', status: 'pending', icon: 'fa-code', content: '' },
+                        { name: '代码手册整理', status: 'pending', icon: 'fa-book-open', content: '' },
+                        { name: '生成完整手册', status: 'pending', icon: 'fa-file-alt', content: '' }
+                    ];
+                    fallbackMsg.selectedStep = 0;
+                    msg = fallbackMsg;
+                }
+            }
+
+            if (msg && !Array.isArray(msg.steps)) {
+                msg.steps = [
+                    { name: '生成项目框架', status: 'in-progress', icon: 'fa-folder-tree', content: '' },
+                    { name: '生成核心源码', status: 'pending', icon: 'fa-code', content: '' },
+                    { name: '代码手册整理', status: 'pending', icon: 'fa-book-open', content: '' },
+                    { name: '生成完整手册', status: 'pending', icon: 'fa-file-alt', content: '' }
+                ];
+                msg.selectedStep = 0;
+            }
+
+            if (msg) {
+                currentCodeGeneratingMessage.value = msg;
+            }
+            return msg;
+        };
+
+        const ensureApplicationFormMessage = () => {
+            let msg = currentApplicationFormMessage.value;
+            if (!msg?.steps?.length) {
+                msg = findLatestMessage((candidate) => candidate?.toolName === '申请表生成' && Array.isArray(candidate.steps));
+            }
+            if (msg) {
+                currentApplicationFormMessage.value = msg;
+            }
+            return msg;
+        };
+
+        const createApplicationFormMessage = () => {
+            const existingMsg = ensureApplicationFormMessage();
+            if (existingMsg) {
+                return existingMsg;
+            }
+
+            const newMsgId = addMessage('assistant', '正在为您智能合成软著申报申请表...');
+            const newMsg = getMessageById(newMsgId);
+            if (newMsg) {
+                newMsg.selectedStep = 0;
+                newMsg.steps = [
+                    { name: '生成申请表信息', status: 'in-progress', icon: 'fa-table', content: '' },
+                    { name: '完整申请表', status: 'pending', icon: 'fa-file-signature', content: '' }
+                ];
+                newMsg.toolName = '申请表生成';
+                currentApplicationFormMessage.value = newMsg;
+            }
+            return newMsg;
+        };
+
+        const appendAssistantStreamContent = (aiMessageId, content) => {
+            if (!aiMessageId || !content) {
+                return;
+            }
+
+            const currentMsg = getMessageById(aiMessageId);
+            if (!currentMsg || currentMsg.toolName) {
+                return;
+            }
+
+            currentMsg.content += content;
+            currentMsg.displayContent = parseMarkdown(currentMsg.content);
+            scrollToBottom();
+        };
+
+        const routeStreamChunkToPanels = (content) => {
+            if (!content) {
+                return false;
+            }
+
+            if (showPrdFeedback.value && currentStep.value === 2 && !showPrdCompare.value) {
+                prdContent.value += content;
+                scrollToBottom('prd-scroll-container');
+                return true;
+            }
+
+            if (showPrdCompare.value || waitingForNewPrd.value || prdRegenerating.value) {
+                rewritePrd.value += content;
+                scrollToBottom('prd-rewrite-scroll');
+                return true;
+            }
+
+            if (manualRegenerating.value || waitingForNewManual.value || showManualVersionSelect.value) {
+                manualRegenerating.value = true;
+                showManualVersionSelect.value = false;
+                currentPrdDetailMessage.value = ensurePrdWorkflowMessage() || currentPrdDetailMessage.value;
+                showManualDetail.value = true;
+                showPrdDetail.value = false;
+                showCodePlanDetail.value = false;
+                newManualContent.value += content;
+                scrollToBottom('manual-new-scroll');
+                return true;
+            }
+
+            const prdMsg = ensurePrdWorkflowMessage();
+            const inProgressIndex = prdMsg?.steps?.findIndex((step) => step.status === 'in-progress') ?? -1;
+            if (prdMsg && inProgressIndex === 0) {
+                currentPrdDetailMessage.value = prdMsg;
+                showManualDetail.value = true;
+                showPrdDetail.value = false;
+                showCodePlanDetail.value = false;
+                updatePrdWorkflowMessages((msg) => {
+                    if (!msg.steps?.[0]) {
+                        return;
+                    }
+                    msg.selectedStep = 0;
+                    msg.steps[0].content = `${msg.steps[0].content || ''}${content}`;
+                });
+                manualContent.value = currentPrdConfirmedMessage.value?.steps?.[0]?.content || manualContent.value;
+                scrollToBottom('detail-container');
+                return true;
+            }
+
+            return false;
+        };
+
         const handleStreamEvent = (data, action = null, aiMessageId = null) => {
             if (data.event === 'msg_chunk') {
-                if (data.data && data.data.content && aiMessageId) {
-                    const msgIndex = messages.value.findIndex(m => m.id === aiMessageId);
-                    if (msgIndex !== -1) {
-                        const currentMsg = messages.value[msgIndex];
+                const chunkContent = data.data?.content || '';
+                const handledByPanel = routeStreamChunkToPanels(chunkContent);
+                if (!handledByPanel) {
+                    appendAssistantStreamContent(aiMessageId, chunkContent);
+                }
+
+                if (data.data?.interrupt) {
+                    isLoading.value = false;
+                    const currentMsg = getMessageById(aiMessageId);
+                    if (currentMsg) {
+                        currentMsg.isStreaming = false;
                         if (!currentMsg.toolName) {
-                            currentMsg.content += data.data.content;
                             currentMsg.displayContent = parseMarkdown(currentMsg.content);
-                            scrollToBottom();
                         }
                     }
+
+                    if (data.data.requirement) {
+                        originalRequirement.value = data.data.requirement;
+                        editRequirement.value = data.data.requirement;
+                        requirementViewMode.value = 'preview';
+                        showRequirementConfirm.value = true;
+                        currentStep.value = 1;
+                        requirementGenerationComplete.value = true;
+                    }
                 }
-            } else if (data.event === 'html_stream_chunk') {
+            } else if (data.event === 'requirement_chunk') {
+                if (data.data?.content) {
+                    editRequirement.value += data.data.content;
+                    originalRequirement.value = originalRequirement.value
+                        ? `${originalRequirement.value}${data.data.content}`
+                        : data.data.content;
+                }
+
+                if (data.data?.complete) {
+                    requirementGenerationComplete.value = true;
+                }
+            } else if (data.event === 'imgs_parsed' && data.data?.img_descriptions) {
+                if (manualRegenerating.value || waitingForNewManual.value) {
+                    newImgDescriptions.value = data.data.img_descriptions;
+                } else {
+                    imgDescriptions.value = data.data.img_descriptions;
+                    imageMaskCount.value = data.data.img_descriptions.length;
+                }
+            } else if (data.event === 'html_plan_ready' && data.data) {
+                htmlPlanData.value = data.data;
+                htmlStepsCompleted.value = 0;
+                htmlStepsCurrent.value = 0;
+                showPlanDetail.value = true;
+            } else if (data.event === 'tool_call' && data.data) {
+                const currentMsg = getMessageById(aiMessageId);
+                if (currentMsg) {
+                    currentMsg.originalToolName = data.data.tool_name;
+                    currentMsg.toolName = toolNameMap[data.data.tool_name] || data.data.tool_name;
+                    currentMsg.isStreaming = true;
+                    currentMsg.content = '';
+                    currentMsg.displayContent = '';
+
+                    if (data.data.tool_name === 'handoff_to_requirement_confirm') {
+                        currentMsg.coordinateMessage = JSON.stringify(data, null, 2);
+                    }
+                }
+
+                if (data.data.tool_name === 'handoff_to_requirement_confirm') {
+                    editRequirement.value = '';
+                    originalRequirement.value = '';
+                    requirementConfirmed.value = false;
+                    requirementGenerationComplete.value = false;
+                }
+
+                if (data.data.tool_name === 'code_generation_started') {
+                    const codeMsg = ensureCodeWorkflowMessage(aiMessageId, true);
+                    if (codeMsg) {
+                        showCodePlanDetail.value = true;
+                        showManualDetail.value = false;
+                        showPrdDetail.value = false;
+                    }
+                }
+            } else if (data.event === 'html_stream_chunk' && data.data) {
                 const chunkData = data.data;
                 const phase = chunkData.phase || '';
                 const phaseLabel = chunkData.phase_label || '';
+                const codeMsg = ensureCodeWorkflowMessage();
+                const isCodeFlow = Boolean(codeMsg || showCodePlanDetail.value);
 
-                if (currentStep.value === 4 || (currentCodeGeneratingMessage.value && currentCodeGeneratingMessage.value.selectedStep >= 1)) {
+                if (phase === 'starting') {
+                    codeExtractionFrontendProgress.value = 0;
+                    codeExtractionBackendProgress.value = 0;
+                    codeExtractionMergeProgress.value = 0;
+                    codeGenProgress.value = 0;
+                }
+
+                if (isCodeFlow) {
+                    showCodePlanDetail.value = Boolean(codeMsg);
+                    showManualDetail.value = false;
+                    showPrdDetail.value = false;
                     if (chunkData.progress !== undefined) codeGenProgress.value = chunkData.progress;
                     if (chunkData.frontend_progress !== undefined) codeExtractionFrontendProgress.value = chunkData.frontend_progress;
                     if (chunkData.backend_progress !== undefined) codeExtractionBackendProgress.value = chunkData.backend_progress;
                     if (chunkData.merge_progress !== undefined) codeExtractionMergeProgress.value = chunkData.merge_progress;
                     if (phaseLabel) codeGenPhaseLabel.value = phaseLabel;
                 } else {
+                    const prdMsg = ensurePrdWorkflowMessage();
+                    if (prdMsg) {
+                        currentPrdDetailMessage.value = prdMsg;
+                        showManualDetail.value = true;
+                        showPrdDetail.value = false;
+                        showCodePlanDetail.value = false;
+                        prdMsg.selectedStep = 1;
+                    }
+                    htmlGenerating.value = true;
+                    htmlRegenerating.value = true;
                     if (chunkData.progress !== undefined) htmlGeneratingProgress.value = chunkData.progress;
                     if (phaseLabel) htmlPhaseLabelLive.value = phaseLabel;
                 }
 
-                // 状态机
+                if (phase === 'planning_done') {
+                    htmlGeneratingProgress.value = 50;
+                }
+
                 if (phase === 'framework_done' || phase === 'generation_started') {
-                    if (currentCodeGeneratingMessage.value) {
-                        currentCodeGeneratingMessage.value.steps[0].status = 'completed';
-                        currentCodeGeneratingMessage.value.steps[1].status = 'in-progress';
-                        currentCodeGeneratingMessage.value.selectedStep = 1;
+                    if (codeMsg?.steps?.[1]) {
+                        codeMsg.steps[0].status = 'completed';
+                        codeMsg.steps[1].status = 'in-progress';
+                        codeMsg.selectedStep = 1;
                     }
                 } else if (phase === 'generation_done') {
-                    if (currentCodeGeneratingMessage.value) {
-                        currentCodeGeneratingMessage.value.steps[1].status = 'completed';
-                        currentCodeGeneratingMessage.value.steps[2].status = 'in-progress';
-                        currentCodeGeneratingMessage.value.selectedStep = 2;
+                    if (codeMsg?.steps?.[2]) {
+                        codeMsg.steps[1].status = 'completed';
+                        codeMsg.steps[2].status = 'in-progress';
+                        codeMsg.selectedStep = 2;
                     }
                 } else if (phase === 'extracting') {
-                    if (currentCodeGeneratingMessage.value && currentCodeGeneratingMessage.value.selectedStep < 2) {
-                        currentCodeGeneratingMessage.value.steps[1].status = 'completed';
-                        currentCodeGeneratingMessage.value.steps[2].status = 'in-progress';
-                        currentCodeGeneratingMessage.value.selectedStep = 2;
+                    if (codeMsg?.steps?.[2] && codeMsg.selectedStep < 2) {
+                        codeMsg.steps[1].status = 'completed';
+                        codeMsg.steps[2].status = 'in-progress';
+                        codeMsg.selectedStep = 2;
                     }
                 } else if (phase === 'refining_done') {
-                    if (currentCodeGeneratingMessage.value) {
-                        currentCodeGeneratingMessage.value.steps[2].status = 'completed';
-                        currentCodeGeneratingMessage.value.steps[3].status = 'in-progress';
-                        currentCodeGeneratingMessage.value.selectedStep = 3;
+                    if (codeMsg?.steps?.[3]) {
+                        codeMsg.steps[2].status = 'completed';
+                        codeMsg.steps[3].status = 'in-progress';
+                        codeMsg.selectedStep = 3;
                     }
                 } else if (phase === 'manual_done') {
-                    if (currentCodeGeneratingMessage.value) {
-                        currentCodeGeneratingMessage.value.steps[2].status = 'completed';
-                        currentCodeGeneratingMessage.value.steps[3].status = 'completed';
-                        currentCodeGeneratingMessage.value.selectedStep = 3;
-                    }
                     codeGenProgress.value = 100;
-                } else if (phase === 'form_generation_started') {
-                    const newMsgId = addMessage('assistant', '正在为您智能合成软著申报申请表...');
-                    const newMsg = messages.value.find(m => m.id === newMsgId);
-                    if (newMsg) {
-                        newMsg.selectedStep = 0;
-                        newMsg.steps = [
-                            { name: '生成申请表信息', status: 'in-progress', icon: 'fa-table', content: '' },
-                            { name: '完整申请表', status: 'pending', icon: 'fa-file-signature', content: '' }
-                        ];
-                        newMsg.toolName = '申请表生成';
-                        currentApplicationFormMessage.value = newMsg;
+                    codeExtractionFrontendProgress.value = 100;
+                    codeExtractionBackendProgress.value = 100;
+                    codeExtractionMergeProgress.value = 100;
+                    if (codeMsg?.steps?.[3]) {
+                        codeMsg.steps[2].status = 'completed';
+                        codeMsg.steps[3].status = 'completed';
+                        codeMsg.selectedStep = 3;
                     }
+                } else if (phase === 'form_generation_started') {
+                    createApplicationFormMessage();
                 } else if (phase === 'form_generation_done') {
-                    if (currentApplicationFormMessage.value) {
-                        currentApplicationFormMessage.value.steps[0].status = 'completed';
-                        currentApplicationFormMessage.value.steps[1].status = 'in-progress';
-                        currentApplicationFormMessage.value.selectedStep = 1;
+                    const formMsg = ensureApplicationFormMessage();
+                    if (formMsg?.steps?.[1]) {
+                        formMsg.steps[0].status = 'completed';
+                        formMsg.steps[1].status = 'in-progress';
+                        formMsg.selectedStep = 1;
                     }
                 } else if (phase === 'form_generation_final') {
-                    if (currentApplicationFormMessage.value) {
-                        currentApplicationFormMessage.value.steps[0].status = 'completed';
-                        currentApplicationFormMessage.value.steps[1].status = 'completed';
-                        currentApplicationFormMessage.value.selectedStep = 1;
-                        currentApplicationFormMessage.value.content = '软著申请的全部材料已经生成完成，请按需下载。';
+                    const formMsg = ensureApplicationFormMessage();
+                    if (formMsg?.steps?.[1]) {
+                        formMsg.steps[0].status = 'completed';
+                        formMsg.steps[1].status = 'completed';
+                        formMsg.selectedStep = 1;
+                        formMsg.content = '软著申请的全部材料已经生成完成，请按需下载。';
                     }
                     addMessage('assistant', '恭喜！软件著作权申请材料已经全部生成完成，包括：\n\n1. 软件需求规格说明书（PRD）\n2. 用户手册（带系统截图）\n3. 代码手册（核心代码提取）\n4. 软件著作权登记申请表\n\n您可以根据需要下载这些材料，用于软著申请。');
+                    currentStep.value = 1;
                     isLoading.value = false;
                 }
-            } else if (data.event === 'form_chunk' && data.data) {
-                if (currentApplicationFormMessage.value) {
-                    if (!currentApplicationFormMessage.value.steps[0].content) {
-                        currentApplicationFormMessage.value.steps[0].content = '';
+
+                if (phase === 'solving') {
+                    const match = phaseLabel.match(/\[(\d+)\/\d+\]/);
+                    if (match) {
+                        const currentIdx = parseInt(match[1], 10) - 1;
+                        htmlStepsCurrent.value = currentIdx;
+                        if (htmlPlanData.value?.steps?.length) {
+                            const total = htmlPlanData.value.steps.length;
+                            const stepProgress = 50 / total;
+                            htmlGeneratingProgress.value = Math.floor(50 + (currentIdx * stepProgress) + (stepProgress / 2));
+                        }
                     }
-                    currentApplicationFormMessage.value.steps[0].content += data.data.content;
+                }
+
+                if (phase === 'step_done' && chunkData.step_index !== undefined) {
+                    const completedNum = chunkData.steps_completed || (htmlStepsCompleted.value + 1);
+                    htmlStepsCompleted.value = completedNum;
+                    htmlStepsCurrent.value = completedNum;
+                }
+
+                if (chunkData.content) {
+                    staticHtml.value += chunkData.content;
+                    const prdMsg = ensurePrdWorkflowMessage();
+                    if (prdMsg?.steps?.[1]) {
+                        currentPrdDetailMessage.value = prdMsg;
+                        showManualDetail.value = true;
+                        showPrdDetail.value = false;
+                        showCodePlanDetail.value = false;
+                        updatePrdWorkflowMessages((msg) => {
+                            if (!msg.steps?.[1]) {
+                                return;
+                            }
+                            msg.steps[1].content = staticHtml.value;
+                            msg.steps[1].status = 'in-progress';
+                            msg.selectedStep = 1;
+                        });
+                    }
+                    scrollToBottom('detail-container');
+                }
+            } else if (data.event === 'form_chunk' && data.data) {
+                const formMsg = ensureApplicationFormMessage();
+                if (formMsg?.steps?.[0]) {
+                    formMsg.steps[0].content = `${formMsg.steps[0].content || ''}${data.data.content}`;
                 }
                 applicationFormMd.value += data.data.content;
-                scrollToBottom();
+                scrollToBottom('detail-container');
             } else if (data.event === 'msg_form' && data.data) {
                 const formData = data.data;
-                if (formData.type === 'CODE_PLAN') {
-                    codePlanData.value = formData.content;
-                    showCodePlanDetail.value = true;
-                } else if (formData.type === 'CODE_MANUAL') {
-                    if (currentCodeGeneratingMessage.value) {
-                        currentCodeGeneratingMessage.value.steps[2].status = 'completed';
-                        currentCodeGeneratingMessage.value.steps[3].status = 'completed';
-                        currentCodeGeneratingMessage.value.steps[3].content = formData.content?.readme_content || '项目说明文档已整理完成';
-                        if (formData.file_url) currentCodeGeneratingMessage.value.steps[3].file_url = formData.file_url;
-                        codeManualResult.value = formData.content;
-                        currentCodeGeneratingMessage.value.selectedStep = 3;
+
+                if (formData.type === 'PRD') {
+                    currentStep.value = 2;
+                    prdContent.value = formData.content;
+                    prdGenerateComplete.value = true;
+                    showPrdFeedback.value = true;
+                    showPrdCompare.value = false;
+                    waitingForNewPrd.value = false;
+                    if (aiMessageId) {
+                        prdMessageId.value = aiMessageId;
                     }
+                    isLoading.value = false;
+                } else if (formData.type === 'MANUAL') {
+                    if (manualRegenerating.value || waitingForNewManual.value || showManualVersionSelect.value) {
+                        if (waitingForNewManual.value) {
+                            waitingForNewManual.value = false;
+                            showManualFeedback.value = false;
+                            showManualEdit.value = false;
+                            manualFeedback.value = '';
+                        } else {
+                            imageMaskCount.value = formData.image_mask_count || 0;
+                            imgDescriptions.value = formData.img_descriptions || [];
+                            newImgDescriptions.value = formData.img_descriptions || [];
+                            if (formData.content) {
+                                newManualContent.value = formData.content;
+                            }
+                            manualRegenerating.value = false;
+                            showManualVersionSelect.value = true;
+                            currentPrdDetailMessage.value = ensurePrdWorkflowMessage() || currentPrdDetailMessage.value;
+                            showManualDetail.value = true;
+                        }
+                    } else {
+                        currentStep.value = 4;
+                        manualContent.value = formData.content;
+                        imageMaskCount.value = formData.image_mask_count || 0;
+                        imgDescriptions.value = formData.img_descriptions || [];
+                        manualViewMode.value = 'preview';
+
+                        const prdMsg = ensurePrdWorkflowMessage(aiMessageId);
+                        if (prdMsg?.steps?.[0]) {
+                            updatePrdWorkflowMessages((msg) => {
+                                if (!msg.steps?.[0]) {
+                                    return;
+                                }
+                                msg.steps[0].status = 'completed';
+                                msg.steps[0].content = formData.content;
+                                if (msg.steps[1]) msg.steps[1].status = 'pending';
+                                if (msg.steps[2]) {
+                                    msg.steps[2].status = 'pending';
+                                    msg.steps[2].content = '';
+                                }
+                                if (msg.steps[3]) {
+                                    msg.steps[3].status = 'pending';
+                                    msg.steps[3].content = '';
+                                }
+                                msg.selectedStep = 0;
+                            });
+                            currentPrdDetailMessage.value = prdMsg;
+                            showManualDetail.value = true;
+                            showPrdDetail.value = false;
+                            showCodePlanDetail.value = false;
+                            showManualConfirm.value = false;
+                        } else {
+                            showManualConfirm.value = true;
+                        }
+                    }
+
+                    isLoading.value = false;
+                } else if (formData.type === 'PRD_COMPARE') {
+                    prdRegenerating.value = false;
+                    prdRegenerateComplete.value = true;
+                    waitingForNewPrd.value = false;
+                    originalPrd.value = formData.original_prd;
+                    rewritePrd.value = formData.content;
+                    showPrdCompare.value = true;
+                    showPrdFeedback.value = true;
+                    prdFeedback.value = '';
+                    isLoading.value = false;
+                } else if (formData.type === 'HTML_PREVIEW') {
+                    htmlGenerating.value = false;
+                    htmlRegenerating.value = false;
+                    htmlGenerateComplete.value = true;
+                    staticHtml.value = formData.content;
+                    htmlFileId.value = formData.file_id || '';
+                    showHtmlPreview.value = false;
+                    showManualFeedback.value = false;
+                    showImageUpload.value = true;
+
+                    const prdMsg = ensurePrdWorkflowMessage(aiMessageId);
+                    if (prdMsg?.steps?.[1]) {
+                        updatePrdWorkflowMessages((msg) => {
+                            if (!msg.steps?.[1]) {
+                                return;
+                            }
+                            msg.steps[1].status = 'completed';
+                            msg.steps[1].content = formData.content;
+                            if (msg.steps[2]) {
+                                msg.steps[2].status = 'in-progress';
+                            }
+                            msg.selectedStep = 1;
+                        });
+                        currentPrdDetailMessage.value = prdMsg;
+                        showManualDetail.value = true;
+                        showPrdDetail.value = false;
+                        showCodePlanDetail.value = false;
+                    }
+                } else if (formData.type === 'IMAGE_UPLOAD') {
+                    htmlGenerating.value = false;
+                    htmlRegenerating.value = false;
+                    manualRegenerating.value = false;
+                    showImageUpload.value = true;
+                    showHtmlPreview.value = false;
+
+                    const prdMsg = ensurePrdWorkflowMessage(aiMessageId);
+                    if (prdMsg?.steps?.[2]) {
+                        updatePrdWorkflowMessages((msg) => {
+                            if (!msg.steps?.[2]) {
+                                return;
+                            }
+                            msg.steps[2].status = 'in-progress';
+                            msg.steps[2].content = '请为您上传说明书所需的系统截图';
+                            msg.selectedStep = 2;
+                        });
+                        currentPrdDetailMessage.value = prdMsg;
+                        showManualDetail.value = true;
+                        showPrdDetail.value = false;
+                        showCodePlanDetail.value = false;
+                    }
+                    isLoading.value = false;
+                } else if (formData.type === 'MANUAL_FINAL') {
+                    isLoading.value = false;
+                    manualRegenerating.value = false;
+                    showManualVersionSelect.value = false;
+                    showImageUpload.value = false;
+                    manualViewMode.value = 'preview';
+                    manualContent.value = formData.content;
+
+                    const prdMsg = ensurePrdWorkflowMessage(aiMessageId);
+                    if (prdMsg?.steps?.[3]) {
+                        updatePrdWorkflowMessages((msg) => {
+                            if (!msg.steps?.[3]) {
+                                return;
+                            }
+                            if (msg.steps[2]) {
+                                msg.steps[2].status = 'completed';
+                            }
+                            msg.steps[3].content = formData.content;
+                            msg.steps[3].status = 'completed';
+                            msg.steps[3].file_url = formData.file_url;
+                            msg.selectedStep = 3;
+                        });
+                        currentPrdDetailMessage.value = prdMsg;
+                    }
+
+                    showManualDetail.value = true;
+                    showPrdDetail.value = false;
+                    showCodePlanDetail.value = false;
+                    showManualConfirm.value = false;
+                } else if (formData.type === 'CODE_PLAN') {
+                    const codeMsg = ensureCodeWorkflowMessage(aiMessageId, true);
+                    codePlanData.value = formData.content;
+                    selectedCodePlanTab.value = 0;
+                    showCodePlanDetail.value = true;
+                    showManualDetail.value = false;
+                    showPrdDetail.value = false;
+
+                    if (codeMsg) {
+                        codeMsg.codePlanData = formData.content;
+                        codeMsg.selectedStep = 0;
+                        codeMsg.steps = [
+                            { name: '生成项目框架', status: 'completed', icon: 'fa-folder-tree', content: '' },
+                            { name: '生成核心源码', status: 'pending', icon: 'fa-code', content: '' },
+                            { name: '代码手册整理', status: 'pending', icon: 'fa-book-open', content: '' },
+                            { name: '生成完整手册', status: 'pending', icon: 'fa-file-alt', content: '' }
+                        ];
+                    }
+                } else if (formData.type === 'CODE_GEN_PLAN') {
+                    codeGenPlanData.value = formData.content;
+                    if (formData.content?.files_status) {
+                        codeGenFileStatus.value = formData.content.files_status;
+                    }
+                } else if (formData.type === 'CODE_MANUAL') {
+                    const codeMsg = ensureCodeWorkflowMessage(aiMessageId, true);
+                    if (codeMsg?.steps?.[3]) {
+                        codeMsg.steps[2].status = 'completed';
+                        codeMsg.steps[3].status = 'completed';
+                        codeMsg.steps[3].content = formData.content?.readme_content || '项目说明文档已整理完成';
+                        if (formData.file_url) {
+                            codeMsg.steps[3].file_url = formData.file_url;
+                        }
+                        codeMsg.selectedStep = 3;
+                    }
+
+                    codeManualResult.value = formData.content;
+                    if (!archiveResult.value) {
+                        archiveResult.value = {};
+                    }
+                    archiveResult.value.code_manual_url = formData.content?.file_url || formData.file_url || getSessionMaterialUrl('code_manual.md');
+                    archiveResult.value.code_manual_content = formData.content?.manual_final || formData.content?.readme_content;
+                    htmlPhaseLabelLive.value = '';
+                    showCodePlanDetail.value = true;
+                    showManualDetail.value = false;
+                    showPrdDetail.value = false;
+                    isLoading.value = false;
                 } else if (formData.type === 'ARCHIVE_DONE') {
                     archiveResult.value = formData.content;
                     if (!archiveResult.value.code_manual_url) {
-                        archiveResult.value.code_manual_url = '/save/default/materials/code_manual.md';
+                        archiveResult.value.code_manual_url = getSessionMaterialUrl('code_manual.md');
                     }
-                    if (currentCodeGeneratingMessage.value) {
-                        currentCodeGeneratingMessage.value.steps[3].status = 'completed';
-                        currentCodeGeneratingMessage.value.selectedStep = 3;
+                    codeManualResult.value = { manual_final: formData.content.code_manual_content, total_lines: '3000+' };
+                    const codeMsg = ensureCodeWorkflowMessage(aiMessageId, true);
+                    if (codeMsg?.steps?.[3]) {
+                        codeMsg.steps[3].status = 'completed';
+                        codeMsg.selectedStep = 3;
                     }
                     isLoading.value = false;
                 } else if (formData.type === 'FORM_DATA') {
                     applicationFormData.value = formData.content;
-                    if (!archiveResult.value) archiveResult.value = {};
+                    if (!archiveResult.value) {
+                        archiveResult.value = {};
+                    }
                     archiveResult.value.application_form_url = formData.file_url;
-                    if (currentApplicationFormMessage.value) {
-                        currentApplicationFormMessage.value.steps[0].status = 'completed';
-                        currentApplicationFormMessage.value.steps[1].status = 'completed';
-                        currentApplicationFormMessage.value.selectedStep = 1;
-                        currentApplicationFormMessage.value.content = '软著申请的全部材料已经生成完成，请按需下载。';
+
+                    const formMsg = ensureApplicationFormMessage();
+                    if (formMsg?.steps?.[1]) {
+                        formMsg.steps[0].status = 'completed';
+                        formMsg.steps[1].status = 'completed';
+                        formMsg.selectedStep = 1;
+                        formMsg.content = '软著申请的全部材料已经生成完成，请按需下载。';
+                        formMsg.formData = formData.content;
+                        formMsg.fileUrl = formData.file_url;
                     }
                     isLoading.value = false;
                 }
             } else if (data.event_type === 'MSG_FINAL') {
                 isLoading.value = false;
-                if (aiMessageId) {
-                    const msgIndex = messages.value.findIndex(m => m.id === aiMessageId);
-                    if (msgIndex !== -1) {
-                        messages.value[msgIndex].isStreaming = false;
-                        messages.value[msgIndex].displayContent = parseMarkdown(messages.value[msgIndex].content);
-                    }
+                if (manualRegenerating.value && newManualContent.value) {
+                    manualRegenerating.value = false;
+                    showManualVersionSelect.value = true;
+                    showManualDetail.value = true;
                 }
+
+                const currentMsg = getMessageById(aiMessageId);
+                if (currentMsg) {
+                    currentMsg.isStreaming = false;
+                    currentMsg.displayContent = parseMarkdown(currentMsg.content);
+                }
+            } else if (data.event === 'error') {
+                isLoading.value = false;
+                manualRegenerating.value = false;
+                addMessage('assistant', `抱歉，恢复任务时遇到了错误：${data.data?.message || '未知错误'}`);
             }
         };
 
         const resetChat = async () => {
             if (confirm('确定要重置对话吗？所有未保存的内容将丢失。')) {
-                await fetch('/api/reset', { method: 'POST' });
-                messages.value = [{ id: 1, role: 'assistant', content: '你好！我是软件版权智能体，可以帮助您处理软件版权相关的需求。请描述您的软件功能和需求，我将为您生成完整的软著申请材料。' }];
-                inputText.value = '';
-                isLoading.value = false;
-                currentStep.value = 1;
-                showPrdFeedback.value = false;
-                showPrdEdit.value = false;
-                prdContent.value = '';
-                prdFeedback.value = '';
-                showFileUpload.value = false;
-                uploadedFiles.value = [];
+                const previousSessionId = sessionId.value;
+                await persistSessionSnapshot({ force: true });
+                await fetchWithSession('/api/reset', { method: 'POST' }, { session_id: previousSessionId });
+
+                applySessionSnapshot(buildDefaultSnapshot(createSessionId()));
+                await refreshHistoryRecords();
             }
         };
 
@@ -1012,7 +2209,7 @@ const app = createApp({
             const confirmedContent = manualContent.value;
 
             try {
-                const response = await fetch('/api/prd/feedback', {
+                const response = await fetchWithSession('/api/prd/feedback', {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json'
@@ -1078,31 +2275,12 @@ const app = createApp({
         };
 
         const saveSession = async () => {
-            try {
-                const response = await fetch('/api/session/save', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({
-                        messages: messages.value,
-                        currentStep: currentStep.value
-                    })
-                });
-
-                if (response.ok) {
-                    addMessage('assistant', '会话已成功保存！');
-                } else {
-                    throw new Error('保存失败');
-                }
-            } catch (error) {
-                addMessage('assistant', `保存失败: ${error.message}`);
-            }
+            await persistSessionSnapshot({ force: true, notify: true });
         };
 
         const downloadMaterials = async () => {
             try {
-                const response = await fetch('/api/download/materials', {
+                const response = await fetchWithSession('/api/download/materials', {
                     method: 'GET',
                     headers: {
                         'Content-Type': 'application/json'
@@ -1127,8 +2305,96 @@ const app = createApp({
             }
         };
 
-        const loadHistory = (item) => {
-            console.log('加载历史记录:', item);
+        const loadHistory = async (item) => {
+            if (!item || !item.sessionId) {
+                return;
+            }
+
+            try {
+                await persistSessionSnapshot({ force: true });
+                const response = await fetch(`/api/session/${encodeURIComponent(item.sessionId)}`);
+                if (!response.ok) {
+                    throw new Error('加载历史会话失败');
+                }
+
+                const data = await response.json();
+                applySessionSnapshot({
+                    ...(data.snapshot || {}),
+                    sessionId: data.session_id || item.sessionId
+                });
+                await refreshHistoryRecords();
+                await fetchResumeStatus(sessionId.value);
+            } catch (error) {
+                addMessage('assistant', `加载历史记录失败: ${error.message}`);
+            }
+        };
+
+        const renameHistoryRecord = async (item) => {
+            if (!item?.sessionId) {
+                return;
+            }
+
+            const nextTitle = window.prompt('请输入新的软著名称', item.title || '');
+            if (nextTitle === null) {
+                return;
+            }
+
+            const trimmedTitle = nextTitle.trim();
+            if (!trimmedTitle) {
+                addMessage('assistant', '历史记录名称不能为空。');
+                return;
+            }
+
+            try {
+                const response = await fetch(`/api/session/${encodeURIComponent(item.sessionId)}/title`, {
+                    method: 'PATCH',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        title: trimmedTitle
+                    })
+                });
+
+                if (!response.ok) {
+                    throw new Error('重命名失败');
+                }
+
+                await refreshHistoryRecords();
+            } catch (error) {
+                addMessage('assistant', `重命名失败: ${error.message}`);
+            }
+        };
+
+        const deleteHistoryRecord = async (item) => {
+            if (!item?.sessionId) {
+                return;
+            }
+
+            const title = item.title || '该历史记录';
+            if (!window.confirm(`确定删除“${title}”吗？删除后历史、续跑状态和该会话材料都会一起清理。`)) {
+                return;
+            }
+
+            try {
+                const response = await fetch(`/api/session/${encodeURIComponent(item.sessionId)}`, {
+                    method: 'DELETE'
+                });
+
+                if (!response.ok) {
+                    throw new Error('删除失败');
+                }
+
+                removeStoredSnapshot(item.sessionId);
+                await refreshHistoryRecords();
+
+                if (item.sessionId === sessionId.value) {
+                    applySessionSnapshot(buildDefaultSnapshot(createSessionId()));
+                    await fetchResumeStatus(sessionId.value);
+                }
+            } catch (error) {
+                addMessage('assistant', `删除失败: ${error.message}`);
+            }
         };
 
         const submitRequirement = async () => {
@@ -1169,7 +2435,7 @@ const app = createApp({
 
             try {
                 // 调用API提交修改后的需求 - 返回流式响应
-                const response = await fetch('/api/requirement/confirm', {
+                const response = await fetchWithSession('/api/requirement/confirm', {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json'
@@ -1285,7 +2551,7 @@ const app = createApp({
         const cancelRequirement = async () => {
             try {
                 // 发送取消请求
-                await fetch('/api/requirement/confirm', {
+                await fetchWithSession('/api/requirement/confirm', {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json'
@@ -1379,7 +2645,7 @@ const app = createApp({
             }
 
             try {
-                const response = await fetch('/api/prd/feedback', {
+                const response = await fetchWithSession('/api/prd/feedback', {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json'
@@ -1629,7 +2895,7 @@ const app = createApp({
 
                 const action = version === 'original' ? 'SELECT_ORIGINAL' : 'SELECT_REWRITE';
 
-                const response = await fetch('/api/prd/feedback', {
+                const response = await fetchWithSession('/api/prd/feedback', {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json'
@@ -1886,7 +3152,7 @@ const app = createApp({
                     }
                 }
 
-                const response = await fetch('/api/prd/feedback', {
+                const response = await fetchWithSession('/api/prd/feedback', {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json'
@@ -2276,7 +3542,7 @@ const app = createApp({
                                         if (!archiveResult.value) {
                                             archiveResult.value = {};
                                         }
-                                        archiveResult.value.code_manual_url = data.data.content?.file_url || data.data.file_url || '/save/default/materials/code_manual.md';
+                                        archiveResult.value.code_manual_url = data.data.content?.file_url || data.data.file_url || getSessionMaterialUrl('code_manual.md');
                                         archiveResult.value.code_manual_content = data.data.content?.manual_final || data.data.content?.readme_content;
                                         currentCodeGeneratingMessage.value.selectedStep = 3;
                                     }
@@ -2286,7 +3552,7 @@ const app = createApp({
                                     archiveResult.value = data.data.content;
                                     // 确保code_manual_url有默认值
                                     if (!archiveResult.value.code_manual_url) {
-                                        archiveResult.value.code_manual_url = '/save/default/materials/code_manual.md';
+                                        archiveResult.value.code_manual_url = getSessionMaterialUrl('code_manual.md');
                                     }
                                     // 兼容以前的 display 变量名，确保 index.html 渲染正确
                                     codeManualResult.value = { manual_final: data.data.content.code_manual_content, total_lines: '3000+' };
@@ -2487,7 +3753,7 @@ const app = createApp({
                     }
                 }
 
-                const response = await fetch('/api/manual/images/upload', {
+                const response = await fetchWithSession('/api/manual/images/upload', {
                     method: 'POST',
                     body: formData
                 });
@@ -2556,7 +3822,7 @@ const app = createApp({
                     formData.append('files', file);
                 });
 
-                const response = await fetch('/api/upload/files', {
+                const response = await fetchWithSession('/api/upload/files', {
                     method: 'POST',
                     body: formData
                 });
@@ -2599,6 +3865,14 @@ const app = createApp({
             }
         });
 
+        watch(
+            () => buildSessionSnapshot(),
+            () => {
+                scheduleSessionPersistence();
+            },
+            { deep: true }
+        );
+
         // 选择 prd_confirmed 气泡中的步骤
         const selectPrdStep = (msg, stepIndex) => {
             msg.selectedStep = stepIndex;
@@ -2630,7 +3904,7 @@ const app = createApp({
             isSubmitting.value = true;
             
             try {
-                const response = await fetch('/api/prd/feedback', {
+                const response = await fetchWithSession('/api/prd/feedback', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ action: action, content: '' })
@@ -2717,7 +3991,8 @@ const app = createApp({
             }
         };
 
-        onMounted(() => {
+        onMounted(async () => {
+            await restorePersistedSession();
             scrollToBottom();
             // 初始化输入框高度
             const textarea = document.getElementById('message-input');
@@ -2728,13 +4003,19 @@ const app = createApp({
         });
 
         return {
+            sessionId,
             messages,
             inputText,
             selectedModel,
             isLoading,
             currentStep,
             historyRecords,
+            resumeStatus,
+            isResumingTask,
             loadHistory,
+            renameHistoryRecord,
+            deleteHistoryRecord,
+            continueSessionTask,
             showPrdFeedback,
             showPrdEdit,
             prdContent,
@@ -2849,7 +4130,8 @@ const app = createApp({
             manualActiveTab,
             submitManual,
             cancelManualConfirm,
-            generateApplicationForm
+            generateApplicationForm,
+            getSessionMaterialUrl
         };
     }
 });

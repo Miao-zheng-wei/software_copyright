@@ -13,6 +13,7 @@ from app.agent.schemas.enums import EventType, ResumeAction
 from app.core.logger import Logger
 from app.core.llm import get_llm
 from app.utils.id_generator import generate_id
+from app.utils.prototype_html import repair_prototype_html
 
 logger = Logger(__name__)
 
@@ -462,6 +463,7 @@ async def manual_html_generate_node(
         static_html = html_blk.group(1).strip() if html_blk else re.sub(r'^```html?\s*\n', '', raw, flags=re.IGNORECASE).strip()
         static_html = re.sub(r'\s*```$', '', static_html).strip()
 
+    static_html = repair_prototype_html(static_html)
     logger.info(f"HTML generation complete, total length: {len(static_html)}")
     message.content = "静态预览页面已生成"
 
@@ -724,4 +726,3 @@ def manual_final_node(
             # 为了简单起见，这里目前支持确认跳转
             logger.warning(f"Action {action} not fully handled in manual_final_node, waiting for accept")
             continue
-

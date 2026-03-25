@@ -208,6 +208,11 @@ body {
     background: rgba(255, 255, 255, 0.1);
 }
 
+.history-item.active {
+    background: rgba(255, 255, 255, 0.16);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+
 .history-item:last-child {
     margin-bottom: 0;
 }
@@ -242,6 +247,45 @@ body {
     font-size: 10px;
     opacity: 0.6;
     margin-top: 2px;
+}
+
+.history-item-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    opacity: 0.72;
+    transition: opacity 0.2s ease;
+}
+
+.history-item:hover .history-item-actions,
+.history-item.active .history-item-actions {
+    opacity: 1;
+}
+
+.history-item-action {
+    width: 28px;
+    height: 28px;
+    border: none;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.12);
+    color: white;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.history-item-action:hover {
+    transform: translateY(-1px);
+}
+
+.history-item-action.rename:hover {
+    background: rgba(59, 130, 246, 0.28);
+}
+
+.history-item-action.delete:hover {
+    background: rgba(239, 68, 68, 0.28);
 }
 
 .history-empty {

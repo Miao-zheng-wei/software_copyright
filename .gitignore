@@ -34,11 +34,16 @@ env/
 
 # Logs
 logs/*.log
+logs/*.log.*
+logs/
 !logs/.gitkeep
 
 # Output
 output/
 !output/.gitkeep
+
+# Runtime data
+save/
 
 # Environment
 .env

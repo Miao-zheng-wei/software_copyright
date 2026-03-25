@@ -190,12 +190,12 @@ python run_server.py
 或使用 uvicorn：
 
 ```bash
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --reload --port 28127
 ```
 
 5. **访问应用**
 
-打开浏览器访问 http://localhost:8000
+打开浏览器访问 http://localhost:28127
 
 ## 工作流程
 
@@ -252,11 +252,11 @@ uvicorn app.main:app --reload --port 8000
 ```yaml
 models:
   coordinator:
-    model_name: "deepseek-chat"
+    model_name: "gpt-5.4"
     temperature: 0.7
   
   generator:
-    model_name: "deepseek-chat"
+    model_name: "gpt-5.4"
     temperature: 0.5
 ```
 
